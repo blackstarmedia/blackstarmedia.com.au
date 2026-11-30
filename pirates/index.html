@@ -143,6 +143,14 @@
     .album-bar .info { flex: 1 1 220px; min-width: 0; }
     .album-bar .date { color: var(--team-accent); font-size: .78rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
     .album-bar h2 { margin: 0; font-family: var(--font-display); text-transform: uppercase; font-size: clamp(1.4rem, 1rem + 2vw, 2rem); line-height: 1.1; }
+    .game-head {
+      grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px;
+      margin: 18px 0 4px; padding-bottom: 6px; border-bottom: 1px solid var(--line); text-decoration: none;
+    }
+    .game-head:first-child { margin-top: 0; }
+    .game-head .gh-date { color: var(--team-accent); font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+    .game-head .gh-opp { font-family: var(--font-display); text-transform: uppercase; font-size: 1.15rem; }
+    .game-head .gh-n { color: var(--muted); font-size: .85rem; margin-left: auto; }
     .grid { display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
     @media (min-width: 700px) { .grid { gap: 8px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); } }
     .thumb { position: relative; aspect-ratio: 1; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: var(--surface-2); cursor: zoom-in; }
@@ -418,19 +426,25 @@
       route();
     }
 
-    // Build one virtual album per tagged player, across all games (in game order).
+    // Build one virtual album per tagged player across all games, split into a section per game
+    // (newest game first, same order as the main page).
     function playerAlbums() {
-      var map = {};
-      albums.slice().reverse().forEach(function (a) { // oldest game first
+      var map = {}, sections = {};
+      albums.forEach(function (a) {
         a.items.forEach(function (it) {
-          (it.players || []).forEach(function (n) { (map[n] = map[n] || []).push(it); });
+          (it.players || []).forEach(function (n) {
+            (map[n] = map[n] || []).push(it);
+            var sec = sections[n] = sections[n] || [];
+            if (!sec.length || sec[sec.length - 1].album !== a) sec.push({ album: a, count: 0 });
+            sec[sec.length - 1].count++;
+          });
         });
       });
       // Display order = roster order (set in the private tags file); any others alphabetically after.
       var order = roster.filter(function (n) { return map[n]; })
         .concat(Object.keys(map).filter(function (n) { return roster.indexOf(n) < 0; }).sort());
       return order.map(function (n) {
-        return { id: "player:" + n, title: n, date: "", url: DRIVE_FOLDER, items: map[n], player: true };
+        return { id: "player:" + n, title: n, date: "", url: DRIVE_FOLDER, items: map[n], sections: sections[n], player: true };
       });
     }
 
@@ -487,7 +501,7 @@
 
     function renderAlbum(a) {
       current = a;
-      $("album-date").textContent = a.player ? a.items.length + " photos · all games" : fmtDate(a.date);
+      $("album-date").textContent = a.player ? a.items.length + " photos · " + a.sections.length + (a.sections.length === 1 ? " game" : " games") : fmtDate(a.date);
       $("album-title").textContent = a.title;
       $("album-drive").href = a.url || DRIVE_FOLDER;
       var grid = $("grid");
@@ -498,7 +512,19 @@
         e.appendChild(document.createTextNode("Photos from this game haven't been added yet."));
         grid.appendChild(e);
       }
+      // Player view: a heading per game (date + opponent) before that game's photos.
+      var heads = {}, k = 0;
+      (a.sections || []).forEach(function (sec) { heads[k] = sec; k += sec.count; });
       a.items.forEach(function (item, i) {
+        if (heads[i]) {
+          var g = heads[i].album, h = el("a", "game-head");
+          h.href = "#/album/" + encodeURIComponent(g.id);
+          var opp = (g.title.match(/\bv(?:s)?\.?\s+(.+)$/i) || [])[1];
+          h.appendChild(el("span", "gh-date", fmtDate(g.date)));
+          h.appendChild(el("span", "gh-opp", opp ? "v " + opp : g.title));
+          h.appendChild(el("span", "gh-n", heads[i].count + (heads[i].count === 1 ? " photo" : " photos")));
+          grid.appendChild(h);
+        }
         var b = el("button", "thumb");
         b.type = "button";
         b.setAttribute("aria-label", (item.type === "video" ? "Play video " : "Open photo ") + (i + 1));
