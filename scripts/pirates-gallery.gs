@@ -55,6 +55,8 @@ var CONFIG = {
   // Apps Script copy (never commit it) or as Script property TAG_PASSWORD.
   // Blank = tagging disabled.
   TAG_PASSWORD: "",
+  // Private folder (outside the shared gallery) where blurry photos are parked for review.
+  BLURRY_FOLDER_ID: "1Ku_n9FsWllfm6kZsHe2Av7AMTvc91bPG",
   LOOSE_ALBUM_TITLE: "More photos",
   CACHE_SECONDS: 300 // listing is cached for 5 min to keep the page fast
 };
@@ -95,6 +97,11 @@ function doPost(e) {
     if (body.action === "setTags") {
       return json_(tagAuthError_(body) || setTags_(String(body.photo || ""), body.players));
     }
+    // Automation actions used by the scheduled "new uploads" check (tag password required).
+    if (body.action === "pending") return json_(tagAuthError_(body) || pending_());
+    if (body.action === "organise") return json_(tagAuthError_(body) || organise_(body));
+    if (body.action === "addTags") return json_(tagAuthError_(body) || addTags_(body.tags));
+    if (body.action === "markProcessed") return json_(tagAuthError_(body) || markProcessed_(body.until));
 
     var albums = getAlbums_();
     return json_({ ok: true, albums: albums, roster: Object.keys(loadTags_().tags), updated: new Date().toISOString() });
@@ -204,23 +211,12 @@ function tagAuthError_(body) {
 
 // Replace the full list of players tagged in one photo. New names join the roster.
 function setTags_(photoId, players) {
-  if (!/^[A-Za-z0-9_-]{10,}$/.test(photoId)) return { ok: false, error: "bad_photo" };
-  // The photo must be inside the gallery folder tree.
-  try {
-    var parents = DriveApp.getFileById(photoId).getParents(), inside = false;
-    while (parents.hasNext()) {
-      var p = parents.next();
-      if (p.getId() === CONFIG.ROOT_FOLDER_ID) { inside = true; break; }
-      var gp = p.getParents();
-      while (gp.hasNext()) if (gp.next().getId() === CONFIG.ROOT_FOLDER_ID) inside = true;
-    }
-    if (!inside) return { ok: false, error: "bad_photo" };
-  } catch (_) { return { ok: false, error: "bad_photo" }; }
+  if (!inGallery_(photoId)) return { ok: false, error: "bad_photo" };
 
   var names = [];
   (Array.isArray(players) ? players : []).forEach(function (n) {
-    n = String(n || "").replace(/\s+/g, " ").trim();
-    if (/^[A-Za-z][A-Za-z '\-]{0,29}$/.test(n) && names.indexOf(n) < 0) names.push(n);
+    n = cleanName_(n);
+    if (n && names.indexOf(n) < 0) names.push(n);
   });
 
   var lock = LockService.getScriptLock();
@@ -241,6 +237,124 @@ function setTags_(photoId, players) {
   } finally {
     lock.releaseLock();
   }
+}
+
+function cleanName_(n) {
+  n = String(n || "").replace(/\s+/g, " ").trim();
+  return /^[A-Za-z][A-Za-z '\-]{0,29}$/.test(n) ? n : "";
+}
+
+var ID_RE_ = /^[A-Za-z0-9_-]{10,}$/;
+
+// True when the file sits in the gallery root or one of its game folders.
+function inGallery_(fileId) {
+  if (!ID_RE_.test(String(fileId || ""))) return false;
+  try {
+    var parents = DriveApp.getFileById(fileId).getParents();
+    while (parents.hasNext()) {
+      var p = parents.next();
+      if (p.getId() === CONFIG.ROOT_FOLDER_ID) return true;
+      var gp = p.getParents();
+      while (gp.hasNext()) if (gp.next().getId() === CONFIG.ROOT_FOLDER_ID) return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+// ---------- automation: the scheduled new-uploads check ----------
+
+function mediaOf_(it, folder) {
+  var out = [];
+  while (it.hasNext()) {
+    var f = it.next(), mime = f.getMimeType() || "";
+    if (mime.indexOf("image/") !== 0 && mime.indexOf("video/") !== 0) continue;
+    if (f.isTrashed()) continue;
+    out.push({ id: f.getId(), name: f.getName(), mime: mime, created: f.getDateCreated().toISOString(),
+               folderId: folder ? folder.getId() : CONFIG.ROOT_FOLDER_ID, folderName: folder ? folder.getName() : "" });
+  }
+  return out;
+}
+
+// What needs processing: every photo loose in the root folder, plus photos added to
+// game folders since the last processed run (Script property LAST_PROCESSED).
+function pending_() {
+  var since = PropertiesService.getScriptProperties().getProperty("LAST_PROCESSED") || "";
+  var root = DriveApp.getFolderById(CONFIG.ROOT_FOLDER_ID);
+  var out = { ok: true, since: since || null, now: new Date().toISOString(),
+              loose: mediaOf_(root.getFiles(), null), inFolders: [], folders: [] };
+  var fs = root.getFolders();
+  while (fs.hasNext()) {
+    var f = fs.next();
+    out.folders.push({ id: f.getId(), name: f.getName(), empty: !f.getFiles().hasNext() });
+    if (since) out.inFolders = out.inFolders.concat(
+      mediaOf_(f.searchFiles("createdDate > '" + since + "' and trashed = false"), f));
+  }
+  return out;
+}
+
+// {createFolders: ["YYYY-MM-DD Game 1", ...], moves: [{id, to}]}. Folders are created in the
+// gallery root (an existing one with the same name is reused). Moves may only go to the root,
+// a game folder or the blurry-review folder. Stops after ~4.5 min; call again for the rest.
+function organise_(body) {
+  var root = DriveApp.getFolderById(CONFIG.ROOT_FOLDER_ID), start = Date.now();
+  var folders = {}, byName = {}, fs = root.getFolders();
+  while (fs.hasNext()) { var f = fs.next(); folders[f.getId()] = f; byName[f.getName()] = f; }
+  folders[CONFIG.ROOT_FOLDER_ID] = root;
+  if (CONFIG.BLURRY_FOLDER_ID) folders[CONFIG.BLURRY_FOLDER_ID] = DriveApp.getFolderById(CONFIG.BLURRY_FOLDER_ID);
+
+  var created = {};
+  (body.createFolders || []).forEach(function (name) {
+    name = String(name || "").replace(/\s+/g, " ").trim();
+    if (!/^\d{4}-\d{2}-\d{2} [A-Za-z0-9 '\-.]{1,60}$/.test(name)) return;
+    var f = byName[name] || root.createFolder(name);
+    byName[name] = folders[f.getId()] = f; created[name] = f.getId();
+  });
+
+  var moved = 0, failed = [], moves = body.moves || [], i = 0;
+  for (; i < moves.length; i++) {
+    if (Date.now() - start > 270000) break;
+    var m = moves[i], dest = folders[String(m && m.to)];
+    if (!dest || !inGallery_(m.id)) { failed.push(m && m.id); continue; }
+    try { DriveApp.getFileById(m.id).moveTo(dest); moved++; } catch (e) { failed.push(m.id); }
+  }
+  CacheService.getScriptCache().remove("albums");
+  return { ok: true, folders: created, moved: moved, failed: failed, remaining: moves.length - i };
+}
+
+// Merge {"Name": [photoId, ...]} into the private tags file (adds only; never removes).
+// New names join the end of the roster.
+function addTags_(add) {
+  if (!add || typeof add !== "object") return { ok: false, error: "bad_tags" };
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var t = loadTags_(), tags = t.tags, added = 0;
+    Object.keys(add).forEach(function (raw) {
+      var name = cleanName_(raw);
+      if (!name || !Array.isArray(add[raw])) return;
+      var have = {}; (tags[name] = tags[name] || []).forEach(function (id) { have[id] = 1; });
+      add[raw].forEach(function (id) {
+        id = String(id || "");
+        if (ID_RE_.test(id) && !have[id]) { tags[name].push(id); have[id] = 1; added++; }
+      });
+    });
+    var json = JSON.stringify(tags);
+    if (t.file) t.file.setContent(json);
+    else DriveApp.createFile(CONFIG.PLAYERS_FILE_NAME, json, "application/json");
+    CacheService.getScriptCache().remove("albums");
+    var counts = {}; Object.keys(tags).forEach(function (n) { counts[n] = tags[n].length; });
+    return { ok: true, added: added, counts: counts };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function markProcessed_(until) {
+  var d = new Date(String(until || ""));
+  if (isNaN(d.getTime())) return { ok: false, error: "bad_time" };
+  var iso = Utilities.formatDate(d, "UTC", "yyyy-MM-dd'T'HH:mm:ss");
+  PropertiesService.getScriptProperties().setProperty("LAST_PROCESSED", iso);
+  return { ok: true, since: iso };
 }
 
 function listMedia_(folder) {
