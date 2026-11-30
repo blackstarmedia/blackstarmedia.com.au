@@ -5,8 +5,10 @@
 .vscode/
 .idea/
 
-# Claude Code local settings
-.claude/
+# Claude Code local settings (project skills are shared)
+.claude/*
+!.claude/skills/
+.claude/skills/**/__pycache__/
 
 # Logs
 *.log
