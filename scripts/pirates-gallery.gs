@@ -103,9 +103,13 @@ function doPost(e) {
     if (body.action === "addTags") return json_(tagAuthError_(body) || addTags_(body.tags));
     if (body.action === "markProcessed") return json_(tagAuthError_(body) || markProcessed_(body.until));
     if (body.action === "setCovers") return json_(tagAuthError_(body) || setCovers_(body.covers));
+    if (body.action === "setResults") return json_(tagAuthError_(body) || setResults_(body.results));
 
-    var albums = getAlbums_(), covers = loadCovers_();
-    albums.forEach(function (a) { if (covers[a.id]) a.cover = covers[a.id]; });
+    var albums = getAlbums_(), covers = loadCovers_(), results = loadResults_();
+    albums.forEach(function (a) {
+      if (covers[a.id]) a.cover = covers[a.id];
+      if (results[a.id]) a.result = results[a.id];
+    });
     return json_({ ok: true, albums: albums, roster: Object.keys(loadTags_().tags), updated: new Date().toISOString() });
   } catch (err) {
     console.error(err);
@@ -374,6 +378,34 @@ function setCovers_(covers) {
   });
   PropertiesService.getScriptProperties().setProperty("COVERS", JSON.stringify(all));
   return { ok: true, set: set, covers: all };
+}
+
+// ---------- game results: {albumId: {us, them, top: [{name, pts}]}} in Script property RESULTS ----------
+// Final score and our top scorer(s), from the Basketball Connect scorecard. Private like everything else.
+function loadResults_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty("RESULTS") || "{}"); }
+  catch (_) { return {}; }
+}
+
+// Merge {albumId: {us, them, top} | null}; null removes that album's result.
+function setResults_(results) {
+  if (!results || typeof results !== "object") return { ok: false, error: "bad_results" };
+  var all = loadResults_(), set = 0;
+  var pts = function (v) { v = Math.round(Number(v)); return isFinite(v) && v >= 0 && v < 1000 ? v : null; };
+  Object.keys(results).forEach(function (albumId) {
+    var r = results[albumId];
+    if (!ID_RE_.test(albumId)) return;
+    if (r === null) { delete all[albumId]; return; }
+    if (!r || pts(r.us) === null || pts(r.them) === null) return;
+    var top = (Array.isArray(r.top) ? r.top : []).map(function (t) {
+      return t && cleanName_(t.name) ? { name: cleanName_(t.name), pts: pts(t.pts) } : null;
+    }).filter(Boolean).slice(0, 3);
+    all[albumId] = { us: pts(r.us), them: pts(r.them), top: top };
+    set++;
+  });
+  PropertiesService.getScriptProperties().setProperty("RESULTS", JSON.stringify(all));
+  CacheService.getScriptCache().remove("albums");
+  return { ok: true, set: set, results: all };
 }
 
 function markProcessed_(until) {

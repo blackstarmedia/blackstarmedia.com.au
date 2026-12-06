@@ -17,6 +17,7 @@ step can be re-run on its own. Run the steps in this order (SKILL.md explains ea
   review    one numbered contact sheet per player     -> review/<Name>.jpg, review/index.json
   apply     add tags, park blurry photos, mark processed
   verify    re-read the gallery and summarise         -> summary.json
+  results   final score + top scorer for one game (from the owner's scorecard screenshot)
   clean     delete photos, faces, crops and embeddings (always run at the end)
 
 Needs env PIRATES_PASSWORD and PIRATES_TAG_PASSWORD (gallery + tagging passwords).
@@ -1173,6 +1174,18 @@ def sheet(report):
 
 
 # ---------------------------------------------------------------- 12. verify / 13. clean
+
+def cmd_results():
+    """gallery.py results <albumId> <our score> <their score> [Name:pts ...]  -> final score + top scorer(s).
+    gallery.py results <albumId> clear  removes it. Read the numbers off the owner's scorecard screenshot."""
+    a = sys.argv[2:]
+    if len(a) == 2 and a[1] == "clear":
+        r = api("setResults", results={a[0]: None})
+    else:
+        top = [{"name": t.rsplit(":", 1)[0], "pts": int(t.rsplit(":", 1)[1])} for t in a[3:]]
+        r = api("setResults", results={a[0]: {"us": int(a[1]), "them": int(a[2]), "top": top}})
+    print("results set:", r["set"], "| albums with results:", len(r["results"]))
+
 
 def cmd_verify():
     d = listing()
