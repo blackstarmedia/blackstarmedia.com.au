@@ -131,9 +131,19 @@
     .card .cover.soon { display: grid; place-items: center; background: radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--team-primary) 45%, var(--surface-2)), var(--surface-2)); }
     .card .cover.soon img { width: 34%; height: auto; object-fit: contain; opacity: .9; }
     .card .badge {
-      position: absolute; right: 10px; bottom: 10px; background: rgba(0,0,0,.65); backdrop-filter: blur(6px);
+      position: absolute; right: 10px; top: 10px; background: rgba(0,0,0,.65); backdrop-filter: blur(6px);
       padding: 3px 10px; border-radius: 999px; font-size: .78rem; font-weight: 500;
     }
+    /* thumbnail caption: date + game drawn over the cover so each folder is obvious at a glance */
+    .card .cover .cap {
+      position: absolute; left: 0; right: 0; bottom: 0; padding: 40px 14px 12px; pointer-events: none;
+      background: linear-gradient(to top, rgba(18,6,34,.92) 0%, rgba(18,6,34,.65) 55%, rgba(18,6,34,0) 100%);
+      text-shadow: 0 1px 4px rgba(0,0,0,.6);
+    }
+    .card .cap .cap-date { color: var(--team-accent); font-size: .72rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
+    .card .cap .cap-game { font-family: var(--font-display); font-weight: 700; text-transform: uppercase; line-height: 1; font-size: 1.7rem; margin-top: 3px; }
+    .card .cap .cap-opp { font-family: var(--font-display); text-transform: uppercase; font-size: 1.05rem; line-height: 1.15; margin-top: 2px; color: #fff; opacity: .92; }
+    .card .cap .cap-opp b { color: var(--team-accent); font-weight: 700; margin-right: 5px; text-transform: none; }
     .card .meta { padding: 12px 14px 14px; }
     .card .date { color: var(--team-accent); font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
     .card .title { font-family: var(--font-display); font-size: 1.2rem; text-transform: uppercase; margin-top: 2px; line-height: 1.2; }
@@ -482,8 +492,11 @@
         card.href = "#/album/" + encodeURIComponent(a.id);
         var cover = el("div", "cover");
         var first = a.items.filter(function (i) { return i.type === "image"; })[0] || a.items[0];
+        // chosen action-shot cover (rotates through the players), if it is still in the folder
+        var pick = a.cover && a.items.some(function (i) { return i.id === a.cover.photo; }) ? a.cover : null;
         var img = el("img"); img.loading = "lazy"; img.alt = "";
-        if (first) img.src = thumbUrl(first.id, 800);
+        if (pick) { img.src = thumbUrl(pick.photo, 1000); img.style.objectPosition = pick.x + "% " + pick.y + "%"; }
+        else if (first) img.src = thumbUrl(first.id, 800);
         else { cover.className = "cover soon"; img.src = "logo.png"; }   // game folder created, no photos yet
         cover.appendChild(img);
         if (first) {                                  // team crest in the top-left of every game cover
@@ -491,10 +504,13 @@
           cover.appendChild(crest);
         }
         cover.appendChild(el("span", "badge", !a.items.length ? "Photos coming soon" : a.items.length + (a.items.length === 1 ? " photo" : " photos")));
-        var meta = el("div", "meta");
-        if (a.date) meta.appendChild(el("div", "date", fmtDate(a.date)));
-        meta.appendChild(el("div", "title", a.title));
-        card.appendChild(cover); card.appendChild(meta);
+        var cap = el("div", "cap"), m = a.title.match(/^(.*?)\s+v(?:s)?\.?\s+(.+)$/i);
+        if (a.date) cap.appendChild(el("div", "cap-date", fmtDate(a.date)));
+        cap.appendChild(el("div", "cap-game", m ? m[1] : a.title));
+        if (m) { var opp = el("div", "cap-opp"); opp.appendChild(el("b", null, "v")); opp.appendChild(document.createTextNode(m[2])); cap.appendChild(opp); }
+        cover.appendChild(cap);
+        card.setAttribute("aria-label", (a.date ? fmtDate(a.date) + ", " : "") + a.title);
+        card.appendChild(cover);
         wrap.appendChild(card);
       });
     }

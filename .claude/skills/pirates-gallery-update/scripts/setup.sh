@@ -8,8 +8,9 @@ cd "$WORK/models"
 
 python3 -m pip install -q dlib-bin onnxruntime pillow numpy 2>&1 | grep -v WARNING | tail -2 || true
 
-[ -s yolo11n.onnx ] || curl -sSL -o yolo11n.onnx \
-  https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n.onnx
+for m in yolo11n.onnx yolo11n-pose.onnx; do     # people + ball / body pose (for covers)
+  [ -s "$m" ] || curl -sSL -o "$m" "https://github.com/ultralytics/assets/releases/download/v8.3.0/$m"
+done
 
 if [ ! -s dlib_face_recognition_resnet_model_v1.dat ] || [ ! -s shape_predictor_5_face_landmarks.dat ]; then
   rm -rf dl && mkdir dl

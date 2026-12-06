@@ -40,6 +40,9 @@ python3 $S/gallery.py blur
 python3 $S/gallery.py match
 python3 $S/gallery.py review
 python3 $S/gallery.py apply
+python3 $S/gallery.py covers       # cover for each folder that has none yet (see "Covers")
+#   look at $WORK/covers/sheet.jpg and covers/alts.jpg; fix with covers_pick / covers_try
+python3 $S/gallery.py covers --apply
 python3 $S/gallery.py verify
 python3 $S/gallery.py clean        # ALWAYS
 ```
@@ -105,10 +108,27 @@ The owner chose 15 %, so don't loosen it. In the dry run on 80 already-tagged ph
 - Blurry photos are moved.
 - The watermark is advanced to the time `pending` ran, so photos uploaded during the run are picked up next time.
 
+**covers: one action thumbnail per folder, rotating through the players**
+- Each game folder's card on the site shows one Pirates player in action. The page draws the crest (top left), the photo count, the date and "Game N / v Opponent" over it. The pipeline only stores `{photo, x, y, player}` per folder with the `setCovers` action (Script property `COVERS`, private). x and y are the crop's focus point in percent.
+- **Rotation:** albums are walked oldest first. Nobody gets a second cover until every rostered player has had one; then a new round starts. Covers already set are kept, and they count toward the round. `covers --rebuild` re-picks everything.
+- Within a round, `covers` tries the unused players with the most solo-tagged photos in that game first.
+- **A qualifying shot needs all of these:**
+  - her face matches her reference (≤ 0.45)
+  - YOLO11n-pose finds her body with both knees and feet in frame
+  - a basketball is next to her (COCO "sports ball" ≥ 0.25, detected at 960 px)
+  - her body is sharp (≥ 260)
+  - she covers 5–55 % of the frame
+- **Ranking:** shots are ranked by running action: one foot off the floor, legs bent unevenly mid-stride, stride length. Ball confidence and sharpness add a little.
+- **Always look at `covers/sheet.jpg` and `covers/alts.jpg` before `--apply`.** The scores miss things: a set shot instead of running, an opponent filling the frame, a cropped head.
+  - `covers_pick <albumId> <n>` swaps in alternate n.
+  - `covers_try <albumId> <Player>` re-picks from another player who hasn't had a cover this round.
+  - For a portrait photo whose head or ball is cut off, lower that cover's `y` in `covers.json`.
+  - The caption covers the bottom ~40 % of the card, so the face and ball should sit in the top 60 %.
+
 ## Report back
 
 Keep the report short. Avoid player names if the report goes anywhere shared. Include:
-1. Each game the new photos went into: photo count, how many were tagged, how many blurry photos were parked. This comes from `summary.json`.
+1. Each game the new photos went into: photo count, how many were tagged, how many blurry photos were parked. This comes from `summary.json`. Also say which player got each new folder's cover, and send `covers/sheet.jpg`.
 2. Any new `Game N` folders that need an opponent name.
 3. The review sheets (`$WORK/review/<Name>.jpg`, numbered, closest match first), sent to the owner with SendUserFile **before** `clean`.
    - Ask them to reply with wrong numbers per player, for example "<player>: 3, 7".

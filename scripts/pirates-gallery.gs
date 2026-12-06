@@ -102,8 +102,10 @@ function doPost(e) {
     if (body.action === "organise") return json_(tagAuthError_(body) || organise_(body));
     if (body.action === "addTags") return json_(tagAuthError_(body) || addTags_(body.tags));
     if (body.action === "markProcessed") return json_(tagAuthError_(body) || markProcessed_(body.until));
+    if (body.action === "setCovers") return json_(tagAuthError_(body) || setCovers_(body.covers));
 
-    var albums = getAlbums_();
+    var albums = getAlbums_(), covers = loadCovers_();
+    albums.forEach(function (a) { if (covers[a.id]) a.cover = covers[a.id]; });
     return json_({ ok: true, albums: albums, roster: Object.keys(loadTags_().tags), updated: new Date().toISOString() });
   } catch (err) {
     console.error(err);
@@ -347,6 +349,31 @@ function addTags_(add) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// ---------- album covers: {albumId: {photo, x, y, player}} in Script property COVERS ----------
+// Chosen by the pipeline's covers step; x/y = focus point (percent) for the cover crop.
+
+function loadCovers_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty("COVERS") || "{}"); }
+  catch (_) { return {}; }
+}
+
+// Merge {albumId: {photo, x, y, player} | null}; null removes that album's cover.
+function setCovers_(covers) {
+  if (!covers || typeof covers !== "object") return { ok: false, error: "bad_covers" };
+  var all = loadCovers_(), set = 0;
+  Object.keys(covers).forEach(function (albumId) {
+    var c = covers[albumId];
+    if (!ID_RE_.test(albumId)) return;
+    if (c === null) { delete all[albumId]; return; }
+    if (!c || !inGallery_(c.photo)) return;
+    var num = function (v) { v = Number(v); return isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : 50; };
+    all[albumId] = { photo: String(c.photo), x: num(c.x), y: num(c.y), player: cleanName_(c.player) };
+    set++;
+  });
+  PropertiesService.getScriptProperties().setProperty("COVERS", JSON.stringify(all));
+  return { ok: true, set: set, covers: all };
 }
 
 function markProcessed_(until) {
