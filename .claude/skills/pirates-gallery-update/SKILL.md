@@ -102,7 +102,7 @@ About 5 to 15 minutes per 500 photos on 4 cores.
   - Each player's number is the one read most often on her own tagged photos.
   - It is only trusted when at least half the reads agree, there are at least 4 reads, and no other player claims that number.
   - The roster numbers aren't stored anywhere permanent; they're relearned each run.
-- **Numbers can change between games.** In the 29 Nov games, for example, a player wore a teammate's roster number. So `match` starts each game from the roster, then switches a player to the number her face-confirmed photos in that game clearly show (≥ 3 reads, ≥ 60 %) for that game only.
+- **Numbers can change between games.** The team switched to new jerseys from 29 Nov, and two players' numbers changed with them. The owner's roster in the scheduled task is the current kit. So `match` starts each game from the roster, then switches a player to the number her face-confirmed photos in that game clearly show (≥ 3 reads, ≥ 60 %) for that game only.
 - `match` scans every sharp new photo once and decides with three rules. In every rule, her body box must cover at least **12 %** of the photo.
 
 | Rule | Face | Number | Extra |
@@ -110,11 +110,19 @@ About 5 to 15 minutes per 500 photos on 4 cores.
 | `face` | within **0.40** of her reference and ≥ **0.05** closer than anyone else | if a trusted number clearly belongs to a teammate, the tag is vetoed | — |
 | `face+number` | weaker, < **0.46** | must read her own number | — |
 | `number` | no usable face (e.g. back to camera) | her number read clearly (≥ 0.70) | torso within 60 RGB of this game's Pirates kit colour, learned from that game's confirmed face matches; this keeps out opponents with the same number |
+| `burst` | none needed; any visible face must still look like her (< 0.46) | must not read a teammate's or opponent's number | see below |
+
+**Burst rule (owner's idea):**
+- Frames shot within **2 s** of a burst's first frame (EXIF time plus sub-seconds; `times.json`) are one burst of the same action.
+- A player identified in one frame (by face or number) is followed frame by frame. Her body box must move < 8 % of the frame and change size by < 1.5×. She's tagged in the burst's other frames, even with her back to the camera.
+- The trail stops at a body that is someone else, or that isn't in this game's Pirates kit colour.
+  - The kit check matters. The first version had no colour check, and tags slid onto opponents guarding her.
+- Leave-one-out on existing tags: 95 % of burst tags were right. On the 6 Dec back-fill, the rule added 137 tags on top of 162 from face and number.
 
 - The owner set the body-size rule over time: 30 → 20 → 15 → 12 %. The last change was on 6 Dec, to include players further from the camera. Don't change it without asking.
 - The face thresholds are unchanged from the first games. At 15 %, a dry run on 80 already-tagged photos reproduced the live tags exactly.
 - The reader only reads a number for about 7 % of the people in a photo. The number mostly helps at the edges; the face does most of the work.
-- Review sheets mark how each tag was made: no label = face, `#N+face`, or `#N only`. Number-only tiles show the torso, because there's no face.
+- Review sheets mark how each tag was made: no label = face, `#N+face`, `#N only`, or `burst`. Number-only tiles show the torso, because there's no face.
 
 **apply: writing the results**
 - `addTags` merges the new tags into the private tags JSON. It only adds; it never removes the owner's manual edits.

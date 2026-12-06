@@ -43,6 +43,7 @@ REFS_PER_PLAYER = 30            # tagged photos per player used to build her ref
 GAME_GAP_MIN = 25               # a gap this long between shots starts a new game
 GAME_MAX_MIN = 80               # ...as does any 8+ min gap once a game has run this long
 SMALL_GAME = 40                 # clusters smaller than this merge into the nearest game
+BURST_SEC = 2.0                 # owner: frames shot within 2 s of each other = one burst of the same action
 
 W = os.path.abspath(os.environ.get("WORK", "pirates-run"))
 CTX = ssl.create_default_context(cafile="/root/.ccr/ca-bundle.crt") if os.path.exists(
@@ -145,9 +146,45 @@ def exif_time(f):
         ex = Image.open(io.BytesIO(data)).getexif()
         sub = ex.get_ifd(0x8769)
         t = sub.get(36867) or sub.get(36868) or ex.get(306)
-        return dict(f, time=str(t).strip() if t else None)
+        ss = str(sub.get(37521) or sub.get(37522) or "").strip()          # sub-seconds, for bursts
+        return dict(f, time=str(t).strip() if t else None, sub=ss if ss.isdigit() else "")
     except Exception:
         return dict(f, time=None)
+
+
+def shot_seconds(o):
+    """Capture time in seconds (with sub-seconds when the camera writes them), or None."""
+    try:
+        t = datetime.strptime(o["time"][:19], "%Y:%m:%d %H:%M:%S").timestamp()
+    except Exception:
+        return None
+    return t + (float("0." + o["sub"]) if o.get("sub") else 0.0)
+
+
+def capture_times(pids):
+    """{photo id: seconds} for these photos; EXIF is read once and cached in times.json."""
+    have = load("times.json") if os.path.exists(p("times.json")) else {}
+    todo = [{"id": x} for x in pids if x not in have]
+    with cf.ThreadPoolExecutor(16) as ex:
+        for o in ex.map(exif_time, todo):
+            have[o["id"]] = shot_seconds(o)
+    save("times.json", have)
+    return {x: have[x] for x in pids if have.get(x) is not None}
+
+
+def bursts(times):
+    """Runs of consecutive frames all within BURST_SEC of the run's first frame (2+ frames)."""
+    out, cur = [], []
+    for pid, t in sorted(times.items(), key=lambda kv: kv[1]):
+        if cur and t - times[cur[0]] <= BURST_SEC:
+            cur.append(pid)
+        else:
+            if len(cur) > 1:
+                out.append(cur)
+            cur = [pid]
+    if len(cur) > 1:
+        out.append(cur)
+    return out
 
 
 def cmd_exif():
@@ -665,6 +702,63 @@ def decide(people, tags, names, trusted, kit):
     return out
 
 
+def _who(q, names, nums):
+    """Who a person box clearly is (strong face, or a trusted jersey number), else None."""
+    n, dist, marg = face_pick(q, names)
+    if n and dist < RADIUS and marg > MARGIN:
+        return n
+    return nums.get(q["num"]) if q["num"] and q["numconf"] >= NUM_OK else None
+
+
+def _same_person(a, b):
+    """Same player in neighbouring burst frames: box centre moved < 12 % of the frame, size within x1.7."""
+    fa = ((a["box"][2] - a["box"][0]) * (a["box"][3] - a["box"][1]) / a["area"]) ** 0.5    # sqrt(frame area)
+    ca = ((a["box"][0] + a["box"][2]) / 2, (a["box"][1] + a["box"][3]) / 2)
+    cb = ((b["box"][0] + b["box"][2]) / 2, (b["box"][1] + b["box"][3]) / 2)
+    move = ((ca[0] - cb[0]) ** 2 + (ca[1] - cb[1]) ** 2) ** 0.5 / fa
+    return move < 0.08 and 1 / 1.5 <= b["area"] / a["area"] <= 1.5, move
+
+
+def burst_tags(people, tagged, times, names, nums_of, kit):
+    """Burst rule: a player identified in one frame of a burst is followed frame by frame (same body box,
+    barely moved) and tagged in the burst's other frames - even with her face turned away. The trail stops
+    at a body that is someone else (a visible face that isn't hers, another number) or isn't in this game's Pirates
+    kit colour - opponents guarding her stand just as close. tagged: photo -> players;
+    nums_of: photo -> that game's numbers; kit: photo -> Pirates kit RGB (no kit colour = no burst tags)."""
+    by = defaultdict(list)
+    for q in people:
+        by[q["photo"]].append(q)
+    out, used = [], set()
+    for b in bursts(times):
+        for P in sorted(set().union(*(tagged.get(x, set()) for x in b))):
+            for i, pid in enumerate(b):
+                if P not in tagged.get(pid, set()):
+                    continue
+                me = [q for q in by[pid] if _who(q, names, nums_of(pid)) == P]
+                if not me:
+                    continue
+                for step in (-1, 1):
+                    cur, j = me[0], i + step
+                    while 0 <= j < len(b) and P not in tagged.get(b[j], set()):
+                        near = [(m, q) for q in by[b[j]] for ok, m in [_same_person(cur, q)] if ok]
+                        if not near:
+                            break
+                        q = min(near, key=lambda t: t[0])[1]
+                        w = _who(q, names, nums_of(b[j]))
+                        other_num = q["num"] and q["numconf"] >= NUM_OK and nums_of(b[j]).get(q["num"]) != P
+                        k = kit.get(b[j])
+                        off_kit = not k or sum((x - y) ** 2 for x, y in zip(q["colour"], k)) ** 0.5 > COLOUR_MAX
+                        fn, fd, _ = face_pick(q, names)
+                        not_her = q["face"] and (fn != P or fd >= SOFT)         # a visible face must look like her
+                        if (w and w != P) or not_her or other_num or off_kit or (b[j], tuple(q["box"])) in used:
+                            break
+                        if q["area"] >= MIN_AREA:
+                            used.add((b[j], tuple(q["box"]))); out.append((P, b[j], "burst", q))
+                            tagged.setdefault(b[j], set()).add(P)
+                        cur, j = q, j + step
+    return out
+
+
 def kit_colours(people, tags, names, group):
     """Pirates kit colour per group (folder) = median torso colour of confirmed face matches."""
     cols = defaultdict(list)
@@ -710,13 +804,17 @@ def cmd_match():
     people = scan(todo)
     kit_by_folder = kit_colours(people, {}, names, lambda ph: folder.get(ph, ""))
     kit = {ph: kit_by_folder.get(folder.get(ph, "")) for ph in todo}
-    picks = []
+    picks, nums_g = [], {}
     for g in sorted({folder.get(ph, "") for ph in todo}):          # numbers can change game to game
         gp = [q for q in people if folder.get(q["photo"], "") == g]
-        nums, changed = game_numbers(gp, names, trusted)
+        nums_g[g], changed = game_numbers(gp, names, trusted)
         if changed:
             print(f"  {g}: different number this game for {len(changed)} player(s)")
-        picks += decide(gp, {}, names, nums, kit)
+        picks += decide(gp, {}, names, nums_g[g], kit)
+    tagged = defaultdict(set)
+    for n, ph, _, _ in picks:
+        tagged[ph].add(n)
+    picks += burst_tags(people, tagged, capture_times(todo), names, lambda ph: nums_g.get(folder.get(ph, ""), {}), kit)
     tags, detail = defaultdict(set), defaultdict(list)
     from collections import Counter
     rules = Counter()
@@ -736,13 +834,13 @@ def review_sheets(detail, meta, out_dir, title="new photos"):
     """One numbered sheet per player. Face crops where there's a face, else her torso (number tags)."""
     from PIL import Image, ImageDraw
     os.makedirs(out_dir, exist_ok=True); index = {}
-    order = {"face": 0, "face+number": 1, "number": 2}
+    order = {"face": 0, "face+number": 1, "number": 2, "burst": 3}
     for n, rows in detail.items():
         rows = sorted(rows, key=lambda r: (order[r["rule"]], r["dist"] if r["dist"] is not None else 9))
         cols, cell = 8, 120
         sheet = Image.new("RGB", (cols * cell, ((len(rows) + cols - 1) // cols) * (cell + 26) + 30), "white")
         dr = ImageDraw.Draw(sheet)
-        dr.text((6, 8), f"{n} - {len(rows)} {title} (face matches first, then face+number, then number only)", fill="black")
+        dr.text((6, 8), f"{n} - {len(rows)} {title} (face matches first, then face+number, number only, burst)", fill="black")
         index[n] = []
         for k, r in enumerate(rows):
             x, y = (k % cols) * cell, 30 + (k // cols) * (cell + 26)
@@ -754,7 +852,7 @@ def review_sheets(detail, meta, out_dir, title="new photos"):
                 tile = Image.new("RGB", (cell, cell), "grey")
             sheet.paste(tile, (x, y))
             nm = meta.get(r["photo"], {}).get("name", r["photo"])
-            tag = {"face": "", "face+number": f" #{r['num']}+face", "number": f" #{r['num']} only"}[r["rule"]]
+            tag = {"face": "", "face+number": f" #{r['num']}+face", "number": f" #{r['num']} only", "burst": " burst"}[r["rule"]]
             dr.text((x + 3, y + cell), f"{k + 1}  {nm[:12]}", fill="black")
             dr.text((x + 3, y + cell + 12), tag, fill="purple")
             index[n].append({"n": k + 1, **{kk: r[kk] for kk in ("photo", "rule", "dist", "num")}, "file": nm,
