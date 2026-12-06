@@ -102,6 +102,7 @@ About 5 to 15 minutes per 500 photos on 4 cores.
   - Each player's number is the one read most often on her own tagged photos.
   - It is only trusted when at least half the reads agree, there are at least 4 reads, and no other player claims that number.
   - The roster numbers aren't stored anywhere permanent; they're relearned each run.
+- **Numbers can change between games.** In the 29 Nov games, for example, a player wore a teammate's roster number. So `match` starts each game from the roster, then switches a player to the number her face-confirmed photos in that game clearly show (≥ 3 reads, ≥ 60 %) for that game only.
 - `match` scans every sharp new photo once and decides with three rules. In every rule, her body box must cover at least **12 %** of the photo.
 
 | Rule | Face | Number | Extra |

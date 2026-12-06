@@ -622,6 +622,25 @@ def learn_numbers(people, tags, names):
     return numbers, {num: ns[0] for num, ns in owner.items() if len(ns) == 1}
 
 
+def game_numbers(people, names, roster):
+    """Numbers for ONE game: the roster, except where a player's face-confirmed photos in this game
+    clearly show another number (>= 3 reads, >= 60 %) - e.g. a borrowed jersey or a new kit."""
+    from collections import Counter
+    reads = defaultdict(Counter)
+    for q in people:
+        n, dist, marg = face_pick(q, names)
+        if n and dist < RADIUS and marg > MARGIN and q["num"] and q["numconf"] >= NUM_OK:
+            reads[n][q["num"]] += 1
+    nums = dict(roster); changed = {}
+    for n, c in reads.items():
+        num, k = c.most_common(1)[0]
+        if k >= 3 and k / sum(c.values()) >= 0.6 and nums.get(num) != n:
+            for old in [x for x, who in nums.items() if who == n or x == num]:
+                del nums[old]
+            nums[num] = n; changed[n] = num
+    return nums, changed
+
+
 def decide(people, tags, names, trusted, kit):
     """[(player, photo, rule, person)] for photos not yet tagged with that player. kit: photo -> RGB."""
     out, seen = [], set()
@@ -691,7 +710,13 @@ def cmd_match():
     people = scan(todo)
     kit_by_folder = kit_colours(people, {}, names, lambda ph: folder.get(ph, ""))
     kit = {ph: kit_by_folder.get(folder.get(ph, "")) for ph in todo}
-    picks = decide(people, {}, names, trusted, kit)
+    picks = []
+    for g in sorted({folder.get(ph, "") for ph in todo}):          # numbers can change game to game
+        gp = [q for q in people if folder.get(q["photo"], "") == g]
+        nums, changed = game_numbers(gp, names, trusted)
+        if changed:
+            print(f"  {g}: different number this game for {len(changed)} player(s)")
+        picks += decide(gp, {}, names, nums, kit)
     tags, detail = defaultdict(set), defaultdict(list)
     from collections import Counter
     rules = Counter()
