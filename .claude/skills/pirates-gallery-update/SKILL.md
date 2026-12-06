@@ -36,6 +36,7 @@ python3 $S/gallery.py organise
 python3 $S/gallery.py download
 python3 $S/gallery.py faces
 python3 $S/gallery.py refs
+python3 $S/gallery.py numbers      # jersey numbers, learned from the reference photos
 python3 $S/gallery.py blur
 python3 $S/gallery.py match
 python3 $S/gallery.py review
@@ -95,13 +96,24 @@ About 5 to 15 minutes per 500 photos on 4 cores.
 - A score under **260** means blurry. Those photos move to the private folder "Pirates u16 - blurry (review)" (`1Ku_n9FsWllfm6kZsHe2Av7AMTvc91bPG`) and are not tagged.
 - The owner restores any keepers by dragging them back.
 
-**match: tagging players**
-A face is tagged as a player only when all three of these hold:
-- it is within **0.40** of her reference
-- it is at least **0.05** closer to her than to anyone else
-- her body box (YOLO11n) covers at least **15 %** of the photo
+**numbers and match: tagging players by face and jersey number**
+- **Owner's roster first:** if env `PIRATES_NUMBERS` is set (`Name:12,Name:7,...`, kept only in the scheduled task's private prompt), `numbers` uses it as-is.
+- **Otherwise:** `numbers` reads the jersey number on every reference photo, using RapidOCR on the torso of each YOLO body box, front or back.
+  - Each player's number is the one read most often on her own tagged photos.
+  - It is only trusted when at least half the reads agree, there are at least 4 reads, and no other player claims that number.
+  - The roster numbers aren't stored anywhere permanent; they're relearned each run.
+- `match` scans every sharp new photo once and decides with three rules. In every rule, her body box must cover at least **12 %** of the photo.
 
-The owner chose 15 %, so don't loosen it. In the dry run on 80 already-tagged photos, this reproduced the live tags exactly.
+| Rule | Face | Number | Extra |
+|---|---|---|---|
+| `face` | within **0.40** of her reference and ≥ **0.05** closer than anyone else | if a trusted number clearly belongs to a teammate, the tag is vetoed | — |
+| `face+number` | weaker, < **0.46** | must read her own number | — |
+| `number` | no usable face (e.g. back to camera) | her number read clearly (≥ 0.70) | torso within 60 RGB of this game's Pirates kit colour, learned from that game's confirmed face matches; this keeps out opponents with the same number |
+
+- The owner set the body-size rule over time: 30 → 20 → 15 → 12 %. The last change was on 6 Dec, to include players further from the camera. Don't change it without asking.
+- The face thresholds are unchanged from the first games. At 15 %, a dry run on 80 already-tagged photos reproduced the live tags exactly.
+- The reader only reads a number for about 7 % of the people in a photo. The number mostly helps at the edges; the face does most of the work.
+- Review sheets mark how each tag was made: no label = face, `#N+face`, or `#N only`. Number-only tiles show the torso, because there's no face.
 
 **apply: writing the results**
 - `addTags` merges the new tags into the private tags JSON. It only adds; it never removes the owner's manual edits.

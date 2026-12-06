@@ -32,8 +32,11 @@ BLURRY_FOLDER_ID = "1Ku_n9FsWllfm6kZsHe2Av7AMTvc91bPG"
 
 # Tuned on the first 7 games (see SKILL.md before changing).
 RADIUS, MARGIN = 0.40, 0.05     # face distance to a player's reference / lead over the runner-up
-MIN_AREA = 0.15                 # player's body box must cover >= 15% of the photo
+MIN_AREA = 0.12                 # player's body box must cover >= 12% of the photo (owner: 30 -> 20 -> 15 -> 12%)
 MIN_FACE = 40                   # px; smaller faces are crowd/background
+SOFT = 0.46                     # weaker face match: accepted only when her jersey number agrees
+NUM_OK, NUM_ONLY = 0.60, 0.70   # OCR confidence to use a jersey number / to tag on the number alone
+COLOUR_MAX = 60                 # number-only tags: torso colour within this RGB distance of the game's Pirates kit
 BLUR_MIN = 260                  # sharpness below this = blurry -> review folder
 SETTLE_MIN = 20                 # newest upload must be this many minutes old (upload finished)
 REFS_PER_PLAYER = 30            # tagged photos per player used to build her reference
@@ -382,6 +385,8 @@ def cmd_faces():
     from multiprocessing import Pool
     os.makedirs(p("crops"), exist_ok=True)
     pids = [os.path.basename(f)[:-4] for f in sorted(glob.glob(p("photos", "*.jpg")))]
+    if os.path.exists(p("refs.txt")):                 # faces here only build references; match scans new photos itself
+        refs = set(ids_in("refs.txt")); pids = [x for x in pids if x in refs]
     with Pool(os.cpu_count() or 4, initializer=_face_init) as pool:
         res = [f for r in pool.imap_unordered(_faces, pids, chunksize=4) for f in r]
     np.save(p("faces_emb.npy"), np.array([r.pop("emb") for r in res], dtype=np.float32).reshape(-1, 128))
@@ -498,7 +503,13 @@ def cmd_blur():
     print(f"new photos {len(res)}, blurry (< {BLUR_MIN}) {len(blurry)}")
 
 
-# ---------------------------------------------------------------- 9. match
+# ---------------------------------------------------------------- 7b. numbers + 9. match
+# Every person (body box >= 5% of the photo) is scanned once: body size, the jersey number read off
+# her torso (front or back), torso colour, and - if her face is visible - its distance to every
+# player's reference. Tags are then decided from face + number + kit colour:
+#   face         strong face match (RADIUS/MARGIN), unless a trusted number says it's a teammate
+#   face+number  weaker face match (< SOFT) backed by her own number
+#   number       no usable face, her number read clearly on a jersey in this game's Pirates colour
 
 def _body(job):
     pid, boxes = job
@@ -514,63 +525,228 @@ def _body(job):
     return pid, out
 
 
+def _scan_init():
+    global ocr, REFC
+    import numpy as np
+    _face_init(); _yolo_init()
+    from rapidocr_onnxruntime import RapidOCR
+    ocr = RapidOCR()
+    REFC = np.load(p("refs.npz"))["cents"]
+
+
+def read_number(img, b):
+    """Digits on the torso of person box b -> (number, confidence) or (None, 0)."""
+    import numpy as np
+    x1, y1, x2, y2 = b[:4]; h = y2 - y1
+    crop = img.crop((int(x1), int(y1 + 0.12 * h), int(x2), int(y1 + 0.55 * h)))
+    if crop.width < 24 or crop.height < 24:
+        return None, 0.0
+    if crop.height < 160:
+        s = 160 / crop.height; crop = crop.resize((int(crop.width * s), 160))
+    res, _ = ocr(np.asarray(crop)[:, :, ::-1])
+    best = (None, 0.0)
+    for _, text, conf in res or []:
+        t = text.strip().replace("O", "0").replace("o", "0")
+        if t.isdigit() and 1 <= len(t) <= 2 and float(conf) > best[1]:
+            best = ("00" if t == "00" else (t.lstrip("0") or "0"), float(conf))
+    return best
+
+
+def torso_colour(img, b):
+    import numpy as np
+    x1, y1, x2, y2 = b[:4]; w, h = x2 - x1, y2 - y1
+    c = img.crop((int(x1 + 0.25 * w), int(y1 + 0.2 * h), int(x2 - 0.25 * w), int(y1 + 0.5 * h)))
+    return [int(v) for v in np.median(np.asarray(c).reshape(-1, 3), axis=0)]
+
+
+def scan_photo(pid):
+    import numpy as np
+    try:
+        img = open_img(pid)
+    except Exception:
+        return []
+    W_, H_ = img.size; im = np.array(img); faces = []
+    for k, r in enumerate(det(im, 1)):
+        if r.width() < MIN_FACE:
+            continue
+        e = np.array(rec.compute_face_descriptor(im, sp(im, r), 1))
+        pad = int(r.width() * 0.35); crop = f"{pid}_{k}.jpg"
+        img.crop((max(0, r.left() - pad), max(0, r.top() - pad), min(W_, r.right() + pad),
+                  min(H_, r.bottom() + pad))).resize((120, 120)).save(p("crops", crop), quality=85)
+        faces.append({"c": ((r.left() + r.right()) / 2, (r.top() + r.bottom()) / 2),
+                      "d": [round(float(x), 3) for x in np.linalg.norm(REFC - e, axis=1)], "crop": crop})
+    out = []
+    for (x1, y1, x2, y2, s) in persons(img):
+        area = (x2 - x1) * (y2 - y1) / (W_ * H_)
+        if area < 0.05:
+            continue
+        inside = [f for f in faces if x1 <= f["c"][0] <= x2 and y1 <= f["c"][1] <= y1 + 0.5 * (y2 - y1)]
+        face = min(inside, key=lambda f: min(f["d"])) if inside else None
+        num, conf = read_number(img, (x1, y1, x2, y2))
+        out.append({"photo": pid, "box": [int(x1), int(y1), int(x2), int(y2)], "area": round(float(area), 3),
+                    "num": num, "numconf": round(conf, 2), "colour": torso_colour(img, (x1, y1, x2, y2)),
+                    "face": {"d": face["d"], "crop": face["crop"]} if face else None})
+    return out
+
+
+def scan(pids):
+    from multiprocessing import Pool
+    os.makedirs(p("crops"), exist_ok=True)
+    with Pool(os.cpu_count() or 4, initializer=_scan_init) as pool:
+        return [r for rr in pool.imap_unordered(scan_photo, pids, chunksize=4) for r in rr]
+
+
+def face_pick(person, names):
+    f = person["face"]
+    if not f:
+        return None, 9.0, 0.0
+    d = f["d"]; o = sorted(range(len(d)), key=lambda i: d[i])
+    return names[o[0]], d[o[0]], d[o[1]] - d[o[0]]
+
+
+def learn_numbers(people, tags, names):
+    """Each player's number = the number most often read on her jersey in photos she's tagged in."""
+    from collections import Counter
+    reads = defaultdict(Counter)
+    for q in people:
+        n, dist, marg = face_pick(q, names)
+        if n and dist < RADIUS and marg > MARGIN and n in tags.get(q["photo"], []) and q["num"] and q["numconf"] >= NUM_OK:
+            reads[n][q["num"]] += 1
+    numbers, owner = {}, defaultdict(list)
+    for n in names:
+        if reads[n]:
+            num, k = reads[n].most_common(1)[0]; share = k / sum(reads[n].values())
+            numbers[n] = {"num": num, "reads": k, "share": round(share, 2), "seen": dict(reads[n].most_common(4))}
+            if share >= 0.5 and k >= 4:
+                owner[num].append(n)
+    return numbers, {num: ns[0] for num, ns in owner.items() if len(ns) == 1}
+
+
+def decide(people, tags, names, trusted, kit):
+    """[(player, photo, rule, person)] for photos not yet tagged with that player. kit: photo -> RGB."""
+    out, seen = [], set()
+    for q in people:
+        if q["area"] < MIN_AREA:
+            continue
+        ph, have = q["photo"], set(tags.get(q["photo"], []))
+        n, dist, marg = face_pick(q, names)
+        says = trusted.get(q["num"]) if q["num"] and q["numconf"] >= NUM_OK else None
+        pick = None
+        if n and dist < RADIUS and marg > MARGIN:
+            if says and says != n:
+                continue                                  # her number says it's a teammate
+            pick = (n, "face")
+        elif n and dist < SOFT and marg > 0.02 and says == n:
+            pick = (n, "face+number")
+        elif says and q["numconf"] >= NUM_ONLY and (not n or dist >= SOFT) and kit.get(ph):
+            if sum((a - b) ** 2 for a, b in zip(q["colour"], kit[ph])) ** 0.5 <= COLOUR_MAX:
+                pick = (says, "number")
+        if pick and pick[0] not in have and (pick[0], ph) not in seen:
+            seen.add((pick[0], ph)); out.append((pick[0], ph, pick[1], q))
+    return out
+
+
+def kit_colours(people, tags, names, group):
+    """Pirates kit colour per group (folder) = median torso colour of confirmed face matches."""
+    cols = defaultdict(list)
+    for q in people:
+        n, dist, marg = face_pick(q, names)
+        if n and dist < RADIUS and marg > MARGIN and (not tags or n in tags.get(q["photo"], [n])):
+            cols[group(q["photo"])].append(q["colour"])
+    med = lambda v: sorted(v)[len(v) // 2]
+    return {g: [med([c[i] for c in cs]) for i in range(3)] for g, cs in cols.items() if len(cs) >= 5}
+
+
+def cmd_numbers():
+    """Learn the jersey numbers from the reference photos -> numbers.json (kept in $WORK only)."""
+    import numpy as np
+    d = load("albums.json"); names = [str(n) for n in np.load(p("refs.npz"))["names"]]
+    tags = {it["id"]: it.get("players", []) for a in d["albums"] for it in a["items"]}
+    refs = [x for x in ids_in("refs.txt") if os.path.exists(p("photos", x + ".jpg"))]
+    roster = os.environ.get("PIRATES_NUMBERS", "").strip()      # "Name:12,Name:7" from the owner (private)
+    if roster:
+        trusted = {}
+        for part in roster.split(","):
+            if ":" in part:
+                n, num = (x.strip() for x in part.split(":", 1))
+                if n in names and num.isdigit():
+                    trusted[num.lstrip("0") or "0"] = n
+        save("numbers.json", {"numbers": {}, "trusted": trusted, "source": "owner"})
+        print("jersey numbers from the owner:", len(trusted), "players")
+        return
+    numbers, trusted = learn_numbers(scan(refs), tags, names)
+    save("numbers.json", {"numbers": numbers, "trusted": trusted, "source": "learned"})
+    print("jersey numbers learned:", {n: v["num"] for n, v in numbers.items()}, "| trusted:", trusted)
+
+
 def cmd_match():
     import numpy as np
-    from multiprocessing import Pool
-    r = np.load(p("refs.npz")); names = [str(n) for n in r["names"]]; C = r["cents"]
-    faces = load("faces.json"); emb = np.load(p("faces_emb.npy"))
-    todo = set(ids_in("new.txt")) - set(load("blurry.json"))
-    hits = defaultdict(list)
-    for i, f in enumerate(faces):
-        if f["photo"] not in todo or f["size"] < MIN_FACE:
-            continue
-        d = np.linalg.norm(C - emb[i], axis=1); o = np.sort(d)
-        if o[0] < RADIUS and o[1] - o[0] > MARGIN:
-            hits[f["photo"]].append((names[int(d.argmin())], f["box"], i))
-    with Pool(os.cpu_count() or 4, initializer=_yolo_init) as pool:
-        areas = dict(pool.map(_body, [(ph, [b for _, b, _ in h]) for ph, h in hits.items()]))
-    tags, faces_used = defaultdict(set), {}
-    for ph, h in hits.items():
-        for (n, _, i), a in zip(h, areas[ph]):
-            if a is not None and a >= MIN_AREA:
-                tags[n].add(ph); faces_used.setdefault(f"{n}|{ph}", i)
+    names = [str(n) for n in np.load(p("refs.npz"))["names"]]
+    trusted = load("numbers.json")["trusted"] if os.path.exists(p("numbers.json")) else {}
+    todo = sorted(set(ids_in("new.txt")) - set(load("blurry.json")))
+    pend = load("pending.json")
+    plan = load("plan.json") if os.path.exists(p("plan.json")) else {"moves": []}
+    folder = {f["id"]: f.get("folderName", "") for f in pend["loose"] + pend["inFolders"]}
+    folder.update({m["id"]: m["folder"] for m in plan["moves"]})
+    people = scan(todo)
+    kit_by_folder = kit_colours(people, {}, names, lambda ph: folder.get(ph, ""))
+    kit = {ph: kit_by_folder.get(folder.get(ph, "")) for ph in todo}
+    picks = decide(people, {}, names, trusted, kit)
+    tags, detail = defaultdict(set), defaultdict(list)
+    from collections import Counter
+    rules = Counter()
+    for n, ph, rule, q in picks:
+        tags[n].add(ph); rules[rule] += 1
+        detail[n].append({"photo": ph, "rule": rule, "dist": face_pick(q, names)[1] if q["face"] else None,
+                          "num": q["num"], "crop": q["face"]["crop"] if q["face"] else None, "box": q["box"]})
     save("tags_new.json", {n: sorted(v) for n, v in tags.items()})
-    save("tag_faces.json", faces_used)
-    print({n: len(v) for n, v in sorted(tags.items())},
-          "photos tagged:", len(set().union(*tags.values())) if tags else 0, "of", len(todo))
+    save("tag_detail.json", detail)
+    print({n: len(v) for n, v in sorted(tags.items())}, "photos tagged:",
+          len(set().union(*tags.values())) if tags else 0, "of", len(todo), "| by rule:", dict(rules))
 
 
 # ---------------------------------------------------------------- 10. review
 
-def cmd_review():
-    import numpy as np
+def review_sheets(detail, meta, out_dir, title="new photos"):
+    """One numbered sheet per player. Face crops where there's a face, else her torso (number tags)."""
     from PIL import Image, ImageDraw
-    os.makedirs(p("review"), exist_ok=True)
-    r = np.load(p("refs.npz")); names = [str(n) for n in r["names"]]; C = r["cents"]
-    faces = load("faces.json"); emb = np.load(p("faces_emb.npy"))
-    tags = load("tags_new.json"); used = load("tag_faces.json")
+    os.makedirs(out_dir, exist_ok=True); index = {}
+    order = {"face": 0, "face+number": 1, "number": 2}
+    for n, rows in detail.items():
+        rows = sorted(rows, key=lambda r: (order[r["rule"]], r["dist"] if r["dist"] is not None else 9))
+        cols, cell = 8, 120
+        sheet = Image.new("RGB", (cols * cell, ((len(rows) + cols - 1) // cols) * (cell + 26) + 30), "white")
+        dr = ImageDraw.Draw(sheet)
+        dr.text((6, 8), f"{n} - {len(rows)} {title} (face matches first, then face+number, then number only)", fill="black")
+        index[n] = []
+        for k, r in enumerate(rows):
+            x, y = (k % cols) * cell, 30 + (k // cols) * (cell + 26)
+            if r["crop"] and os.path.exists(p("crops", r["crop"])):
+                tile = Image.open(p("crops", r["crop"]))
+            elif get_photo(r["photo"]):
+                tile = open_img(r["photo"]).crop(tuple(r["box"])); tile.thumbnail((cell, cell))
+            else:
+                tile = Image.new("RGB", (cell, cell), "grey")
+            sheet.paste(tile, (x, y))
+            nm = meta.get(r["photo"], {}).get("name", r["photo"])
+            tag = {"face": "", "face+number": f" #{r['num']}+face", "number": f" #{r['num']} only"}[r["rule"]]
+            dr.text((x + 3, y + cell), f"{k + 1}  {nm[:12]}", fill="black")
+            dr.text((x + 3, y + cell + 12), tag, fill="purple")
+            index[n].append({"n": k + 1, **{kk: r[kk] for kk in ("photo", "rule", "dist", "num")}, "file": nm,
+                             "game": meta.get(r["photo"], {}).get("game", "")})
+        sheet.save(os.path.join(out_dir, f"{n}.jpg"), quality=85)
+    with open(os.path.join(out_dir, "index.json"), "w") as f:
+        json.dump(index, f, indent=1, default=float)
+    return index
+
+
+def cmd_review():
     pend = load("pending.json")
-    meta = {f["id"]: f for f in pend["loose"] + pend["inFolders"]}
     plan = load("plan.json") if os.path.exists(p("plan.json")) else {"moves": []}
     folder = {m["id"]: m["folder"] for m in plan["moves"]}
-    index = {}
-    for n, ids in tags.items():
-        ci = names.index(n)
-        rows = sorted((float(np.linalg.norm(emb[used[f"{n}|{ph}"]] - C[ci])), used[f"{n}|{ph}"]) for ph in ids)
-        cols, cell = 8, 120
-        sheet = Image.new("RGB", (cols * cell, ((len(rows) + cols - 1) // cols) * (cell + 14) + 30), "white")
-        dr = ImageDraw.Draw(sheet)
-        dr.text((6, 8), f"{n} - {len(rows)} new photos (closest match first)", fill="black")
-        index[n] = []
-        for k, (dist, i) in enumerate(rows):
-            x, y = (k % cols) * cell, 30 + (k // cols) * (cell + 14)
-            sheet.paste(Image.open(p("crops", faces[i]["crop"])), (x, y))
-            ph = faces[i]["photo"]; nm = meta.get(ph, {}).get("name", ph)
-            dr.text((x + 3, y + cell), f"{k + 1}  {nm[:12]}", fill="black")
-            index[n].append({"n": k + 1, "photo": ph, "file": nm, "dist": round(dist, 3),
-                             "game": folder.get(ph) or meta.get(ph, {}).get("folderName", "")})
-        sheet.save(p("review", f"{n}.jpg"), quality=85)
-    save("review/index.json", index)
+    meta = {f["id"]: {"name": f["name"], "game": folder.get(f["id"]) or f.get("folderName", "")}
+            for f in pend["loose"] + pend["inFolders"]}
+    index = review_sheets(load("tag_detail.json"), meta, p("review"))
     print({n: len(v) for n, v in index.items()})
 
 
