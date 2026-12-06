@@ -18,6 +18,7 @@ step can be re-run on its own. Run the steps in this order (SKILL.md explains ea
   apply     add tags, park blurry photos, mark processed
   verify    re-read the gallery and summarise         -> summary.json
   results   final score + top scorer for one game (from the owner's scorecard screenshot)
+  stats     final score, top scorer and Pirates box score for any number of games (from a JSON file)
   clean     delete photos, faces, crops and embeddings (always run at the end)
 
 Needs env PIRATES_PASSWORD and PIRATES_TAG_PASSWORD (gallery + tagging passwords).
@@ -1185,6 +1186,34 @@ def cmd_results():
         top = [{"name": t.rsplit(":", 1)[0], "pts": int(t.rsplit(":", 1)[1])} for t in a[3:]]
         r = api("setResults", results={a[0]: {"us": int(a[1]), "them": int(a[2]), "top": top}})
     print("results set:", r["set"], "| albums with results:", len(r["results"]))
+
+
+STAT_KEYS = ("no", "pts", "ft", "p2", "p3", "pf", "tf")
+
+
+def cmd_stats():
+    """gallery.py stats <file.json>  -> final score, top scorer(s) and the Pirates box score per game.
+    file.json (keep it in $WORK, never the repo - it names players):
+      {"<albumId>": {"us": 88, "them": 65,
+                     "players": [{"name": "<Name>", "no": 6, "pts": 31, "ft": 5, "p2": 13, "p3": 0, "pf": 0, "tf": 0}, ...]}}
+    ft/p2/p3 are shots MADE (the scorecard shows no attempts). Use gallery short names.
+    Checks that each game's player points add up to its score before sending anything."""
+    with open(sys.argv[2]) as f:
+        games = json.load(f)
+    out = {}
+    for aid, g in games.items():
+        rows = [{"name": r["name"], **{k: int(r.get(k, 0)) for k in STAT_KEYS}} for r in g["players"]]
+        total = sum(r["pts"] for r in rows)
+        if total != int(g["us"]):
+            raise SystemExit(f"{aid}: players add up to {total}, score says {g['us']} - fix the file")
+        for r in rows:
+            if r["ft"] + 2 * r["p2"] + 3 * r["p3"] != r["pts"]:
+                raise SystemExit(f"{aid}: {r['name']} shots don't make {r['pts']} points")
+        best = max(r["pts"] for r in rows)
+        top = [{"name": r["name"], "pts": r["pts"]} for r in rows if r["pts"] == best and best > 0]
+        out[aid] = {"us": int(g["us"]), "them": int(g["them"]), "top": top, "players": rows}
+    r = api("setResults", results=out)
+    print("games set:", r.get("set"), "| albums with results:", len(r.get("results", {})))
 
 
 def cmd_verify():

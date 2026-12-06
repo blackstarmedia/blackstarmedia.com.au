@@ -382,28 +382,50 @@ function setCovers_(covers) {
 
 // ---------- game results: {albumId: {us, them, top: [{name, pts}]}} in Script property RESULTS ----------
 // Final score and our top scorer(s), from the Basketball Connect scorecard. Private like everything else.
+// Each game's Pirates box score sits in Script property STATS_<albumId>:
+//   [{name, no, pts, ft, p2, p3, pf, tf}]  (ft/p2/p3 = shots made; pf/tf = personal/technical fouls)
+// and comes back as result.players.
 function loadResults_() {
-  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty("RESULTS") || "{}"); }
-  catch (_) { return {}; }
+  var props = PropertiesService.getScriptProperties().getProperties(), all = {};
+  try { all = JSON.parse(props.RESULTS || "{}"); } catch (_) { all = {}; }
+  Object.keys(all).forEach(function (albumId) {
+    if (!props["STATS_" + albumId]) return;
+    try { all[albumId].players = JSON.parse(props["STATS_" + albumId]); } catch (_) {}
+  });
+  return all;
 }
 
-// Merge {albumId: {us, them, top} | null}; null removes that album's result.
+// Merge {albumId: {us, them, top, players?} | null}; null removes that album's result and box score.
 function setResults_(results) {
   if (!results || typeof results !== "object") return { ok: false, error: "bad_results" };
+  var props = PropertiesService.getScriptProperties();
   var all = loadResults_(), set = 0;
+  Object.keys(all).forEach(function (id) { delete all[id].players; }); // RESULTS holds scores only
   var pts = function (v) { v = Math.round(Number(v)); return isFinite(v) && v >= 0 && v < 1000 ? v : null; };
   Object.keys(results).forEach(function (albumId) {
     var r = results[albumId];
     if (!ID_RE_.test(albumId)) return;
-    if (r === null) { delete all[albumId]; return; }
+    if (r === null) { delete all[albumId]; props.deleteProperty("STATS_" + albumId); return; }
     if (!r || pts(r.us) === null || pts(r.them) === null) return;
     var top = (Array.isArray(r.top) ? r.top : []).map(function (t) {
       return t && cleanName_(t.name) ? { name: cleanName_(t.name), pts: pts(t.pts) } : null;
     }).filter(Boolean).slice(0, 3);
     all[albumId] = { us: pts(r.us), them: pts(r.them), top: top };
+    // Optional per-player box score (Pirates only). Kept in its own property per game
+    // (STATS_<albumId>) so the 9 KB property limit never caps how many games fit.
+    if (Array.isArray(r.players)) {
+      var rows = r.players.map(function (s) {
+        if (!s || !cleanName_(s.name)) return null;
+        var row = { name: cleanName_(s.name) };
+        ["no", "pts", "ft", "p2", "p3", "pf", "tf"].forEach(function (k) { row[k] = pts(s[k]); });
+        return row;
+      }).filter(Boolean).slice(0, 20);
+      if (rows.length) props.setProperty("STATS_" + albumId, JSON.stringify(rows));
+      else props.deleteProperty("STATS_" + albumId);
+    }
     set++;
   });
-  PropertiesService.getScriptProperties().setProperty("RESULTS", JSON.stringify(all));
+  props.setProperty("RESULTS", JSON.stringify(all));
   CacheService.getScriptCache().remove("albums");
   return { ok: true, set: set, results: all };
 }

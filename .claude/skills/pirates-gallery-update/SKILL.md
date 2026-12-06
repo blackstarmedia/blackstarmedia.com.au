@@ -158,6 +158,14 @@ About 5 to 15 minutes per 500 photos on 4 cores.
 - Each game card and game page shows `W 88–65 · Top scorer: <name> 24`. The data comes from the web app's `RESULTS` Script property (private, via `setResults`), never the repo, because it names a player.
 - Source: the owner's Basketball Connect app (scorecard tab). Its sites are blocked from cloud sessions, so the owner sends screenshots.
 - To set one: `python3 $S/gallery.py results <albumId> <our score> <their score> <Name>:<pts>`. List joint top scorers one after another. Album ids come from `albums.json` (after any `listing()`, e.g. `pending`).
+
+### Scoreboard: Pirates player stats per game
+
+- Each game page shows a scoreboard: the final score and a Pirates-only box score (#, player, PTS, FT, 2P, 3P, PF, TF, team totals, top scorer starred, 5 fouls in red). Opponent players are never added.
+- The box score is stored privately per game in Script property `STATS_<albumId>` (via `setResults` with `players`), returned as `result.players`. Never in the repo.
+- To set games: write `$WORK/stats.json` (format in `gallery.py stats --help` docstring, gallery short names, jersey number per game) and run `python3 $S/gallery.py stats $WORK/stats.json`. It also sets the score and top scorer, and refuses to send a game whose player points don't add up to the score or whose shots don't make each player's points.
+- The scorecard's FT / 2P / 3P columns show shots **made** (e.g. "5 – 5"), not attempts, so there are no percentages.
+- Map app names to gallery names carefully, from the app's full name to the roster's short name or nickname (check the jersey number when the first names differ).
 - Use the gallery short name for the scorer; the app shows full names. Final scores can also go in `schedule.json` as the fixture's `result`.
 
 ## Report back

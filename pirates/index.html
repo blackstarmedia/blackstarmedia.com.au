@@ -171,6 +171,73 @@
     .game-head .gh-date { color: var(--team-accent); font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
     .game-head .gh-opp { font-family: var(--font-display); text-transform: uppercase; font-size: 1.15rem; }
     .game-head .gh-n { color: var(--muted); font-size: .85rem; margin-left: auto; }
+    /* ---- Game scoreboard: final score + Pirates box score ---- */
+    .scoreboard {
+      margin: 0 0 22px; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line);
+      background: linear-gradient(180deg, #120A1E 0%, #0A0610 100%);
+      box-shadow: inset 0 0 0 4px #000, 0 10px 30px rgba(0,0,0,.35);
+    }
+    .sb-head {
+      display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px;
+      padding: 18px 16px 14px; border-bottom: 2px solid var(--team-deep);
+      background: radial-gradient(90% 140% at 50% 0%, color-mix(in srgb, var(--team-primary) 35%, transparent) 0%, transparent 70%);
+    }
+    .sb-team { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 0; text-align: center; }
+    .sb-team img { width: 40px; height: auto; aspect-ratio: 390 / 491; object-fit: contain; }
+    .sb-team .sb-badge {
+      width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+      background: var(--surface-2); color: var(--muted); font-family: var(--font-display); font-weight: 700; font-size: 1.1rem;
+    }
+    .sb-team .sb-name {
+      font-family: var(--font-display); font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+      font-size: clamp(.8rem, .6rem + 1vw, 1.05rem); line-height: 1.1; overflow-wrap: anywhere;
+    }
+    .sb-team.us .sb-name { color: var(--team-accent); }
+    .sb-score { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .sb-digits { display: flex; align-items: center; gap: 8px; }
+    .sb-num {
+      min-width: 2.4ch; padding: 4px 10px; border-radius: 8px; background: #000; text-align: center;
+      font-family: var(--font-display); font-weight: 700; font-size: clamp(2rem, 1.3rem + 3vw, 3.2rem); line-height: 1;
+      font-variant-numeric: tabular-nums; color: #FFB31A; text-shadow: 0 0 12px rgba(255,179,26,.55);
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,.06), inset 0 -6px 12px rgba(255,255,255,.03);
+    }
+    .sb-num.win { color: var(--team-accent); text-shadow: 0 0 14px rgba(255,225,69,.6); }
+    .sb-num.lose { color: #C9C2D6; text-shadow: none; }
+    .sb-dash { color: var(--muted); font-family: var(--font-display); font-size: 1.6rem; }
+    .sb-final { font-size: .7rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+    .sb-final b { padding: 1px 7px; border-radius: 4px; margin-left: 6px; letter-spacing: .08em; }
+    .sb-final b.w { background: var(--team-accent); color: var(--team-deep); }
+    .sb-final b.l { background: rgba(255,255,255,.16); color: #fff; }
+    .sb-title {
+      padding: 10px 16px 0; font-family: var(--font-display); text-transform: uppercase; letter-spacing: .08em;
+      font-size: .8rem; color: var(--team-accent);
+    }
+    .sb-table-wrap { overflow-x: auto; padding: 4px 8px 4px; }
+    .sb-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: .92rem; }
+    .sb-table th {
+      padding: 8px 6px; font-size: .68rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+      color: var(--muted); text-align: center; border-bottom: 1px solid var(--line); white-space: nowrap;
+    }
+    .sb-table td { padding: 9px 6px; text-align: center; border-bottom: 1px solid rgba(255,255,255,.05); white-space: nowrap; }
+    .sb-table th.pl, .sb-table td.pl { text-align: left; }
+    .sb-table td.no { color: var(--muted); width: 2.5em; font-family: var(--font-display); }
+    .sb-table td.pl { font-weight: 700; width: 100%; }
+    .sb-table td.pts { font-family: var(--font-display); font-weight: 700; font-size: 1.15rem; color: #fff; }
+    .sb-table td.zero { color: rgba(255,255,255,.28); }
+    .sb-table tr.top td.pl, .sb-table tr.top td.pts { color: var(--team-accent); }
+    .sb-table tr.top td.pl::after { content: "★"; margin-left: 6px; font-size: .8em; }
+    .sb-table td.out { color: #fff; }
+    .sb-table td.out span { background: var(--team-red); border-radius: 4px; padding: 1px 6px; }
+    .sb-table tfoot td { border-bottom: 0; border-top: 2px solid var(--team-deep); font-weight: 700; color: var(--text); padding-top: 11px; }
+    .sb-table tfoot td.pl { text-transform: uppercase; letter-spacing: .08em; font-size: .78rem; color: var(--muted); }
+    .sb-note { margin: 0; padding: 8px 16px 14px; color: var(--muted); font-size: .74rem; }
+    @media (max-width: 480px) {
+      .sb-head { padding: 14px 10px 12px; gap: 6px; }
+      .sb-num { padding: 3px 7px; }
+      .sb-table { font-size: .85rem; }
+      .sb-table th, .sb-table td { padding-left: 4px; padding-right: 4px; }
+    }
+
     .grid { display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
     @media (min-width: 700px) { .grid { gap: 8px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); } }
     .thumb { position: relative; aspect-ratio: 1; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: var(--surface-2); cursor: zoom-in; }
@@ -281,6 +348,7 @@
           </div>
           <a class="btn" id="album-drive" target="_blank" rel="noopener">Download from Drive</a>
         </div>
+        <div id="scoreboard"></div>
         <div class="grid" id="grid"></div>
       </section>
     </main>
@@ -568,12 +636,71 @@
       return line;
     }
 
+    // Game page scoreboard: final score, then the Pirates box score (a.result.players, set by gallery.py stats).
+    var SB_COLS = [["pts", "PTS"], ["ft", "FT"], ["p2", "2P"], ["p3", "3P"], ["pf", "PF"], ["tf", "TF"]];
+    function scoreboard(a) {
+      var r = a.result;
+      if (!r || r.us == null || r.them == null || !(r.players || []).length) return null;
+      var win = r.us > r.them, draw = r.us === r.them;
+      var opp = (a.title.match(/\bv(?:s)?\.?\s+(.+)$/i) || [])[1] || "Opponent";
+      var box = el("section", "scoreboard");
+      box.setAttribute("aria-label", "Scoreboard: Pirates " + r.us + ", " + opp + " " + r.them);
+
+      var head = el("div", "sb-head");
+      var us = el("div", "sb-team us"), crest = el("img"); crest.src = "logo.png"; crest.alt = "";
+      us.appendChild(crest); us.appendChild(el("span", "sb-name", "Pirates"));
+      var them = el("div", "sb-team"); them.appendChild(el("span", "sb-badge", opp.charAt(0).toUpperCase()));
+      them.appendChild(el("span", "sb-name", opp));
+      var mid = el("div", "sb-score"), digits = el("div", "sb-digits");
+      digits.appendChild(el("span", "sb-num " + (win ? "win" : draw ? "" : "lose"), String(r.us)));
+      digits.appendChild(el("span", "sb-dash", "–"));
+      digits.appendChild(el("span", "sb-num " + (win || draw ? "lose" : "win"), String(r.them)));
+      var fin = el("div", "sb-final", "Final");
+      fin.appendChild(el("b", win ? "w" : "l", win ? "Win" : draw ? "Draw" : "Loss"));
+      mid.appendChild(digits); mid.appendChild(fin);
+      head.appendChild(us); head.appendChild(mid); head.appendChild(them);
+      box.appendChild(head);
+
+      box.appendChild(el("div", "sb-title", "Pirates player stats"));
+      var rows = r.players.slice().sort(function (x, y) { return (y.pts || 0) - (x.pts || 0) || (x.no || 0) - (y.no || 0); });
+      var best = rows.length ? rows[0].pts : 0;
+      var wrap = el("div", "sb-table-wrap"), t = el("table", "sb-table");
+      var tr = el("tr");
+      tr.appendChild(el("th", null, "#")); tr.appendChild(el("th", "pl", "Player"));
+      SB_COLS.forEach(function (c) { tr.appendChild(el("th", null, c[1])); });
+      var thead = el("thead"); thead.appendChild(tr); t.appendChild(thead);
+      var tbody = el("tbody"), sum = {};
+      rows.forEach(function (p) {
+        var row = el("tr", best > 0 && p.pts === best ? "top" : null);
+        row.appendChild(el("td", "no", p.no != null ? String(p.no) : ""));
+        row.appendChild(el("td", "pl", p.name));
+        SB_COLS.forEach(function (c) {
+          var v = p[c[0]] || 0; sum[c[0]] = (sum[c[0]] || 0) + v;
+          var td = el("td", c[0] + (v ? "" : " zero"));
+          if (c[0] === "pf" && v >= 5) { td.className = "out"; td.title = "Fouled out"; td.appendChild(el("span", null, String(v))); }
+          else td.textContent = String(v);
+          row.appendChild(td);
+        });
+        tbody.appendChild(row);
+      });
+      t.appendChild(tbody);
+      var foot = el("tr");
+      foot.appendChild(el("td", "no", "")); foot.appendChild(el("td", "pl", "Team"));
+      SB_COLS.forEach(function (c) { foot.appendChild(el("td", c[0], String(sum[c[0]] || 0))); });
+      var tfoot = el("tfoot"); tfoot.appendChild(foot); t.appendChild(tfoot);
+      wrap.appendChild(t); box.appendChild(wrap);
+      box.appendChild(el("p", "sb-note", "FT, 2P, 3P = shots made · PF = personal fouls (red = fouled out) · TF = technical fouls · ★ top scorer"));
+      return box;
+    }
+
     function renderAlbum(a) {
       current = a;
       $("album-date").textContent = a.untagged ? a.items.length + " to tag · tap a photo, then the tag button" : a.player ? a.items.length + " photos · " + a.sections.length + (a.sections.length === 1 ? " game" : " games") : fmtDate(a.date);
       $("album-title").textContent = a.title;
       var oldRes = document.querySelector(".album-bar .result"); if (oldRes) oldRes.remove();
-      var res = !a.player && resultLine(a.result); if (res) $("album-title").parentNode.appendChild(res);
+      var board = !a.player && !a.untagged && scoreboard(a);
+      $("scoreboard").innerHTML = ""; if (board) $("scoreboard").appendChild(board);
+      var res = !a.player && !board && resultLine(a.result); if (res) $("album-title").parentNode.appendChild(res);
       $("album-drive").href = a.url || DRIVE_FOLDER;
       var grid = $("grid");
       grid.innerHTML = "";
