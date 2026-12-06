@@ -6,7 +6,7 @@ WORK="${WORK:-pirates-run}"
 mkdir -p "$WORK/models"
 cd "$WORK/models"
 
-python3 -m pip install -q dlib-bin onnxruntime pillow numpy 2>&1 | grep -v WARNING | tail -2 || true
+python3 -m pip install -q dlib-bin onnxruntime pillow numpy rapidocr-onnxruntime 2>&1 | grep -v WARNING | tail -2 || true
 
 for m in yolo11n.onnx yolo11n-pose.onnx; do     # people + ball / body pose (for covers)
   [ -s "$m" ] || curl -sSL -o "$m" "https://github.com/ultralytics/assets/releases/download/v8.3.0/$m"
@@ -21,5 +21,5 @@ if [ ! -s dlib_face_recognition_resnet_model_v1.dat ] || [ ! -s shape_predictor_
   rm -rf dl
 fi
 
-python3 -c "import dlib, onnxruntime, PIL, numpy; print('packages ok')"
+python3 -c "import dlib, onnxruntime, PIL, numpy, rapidocr_onnxruntime; print('packages ok')"
 ls -la "$PWD"
