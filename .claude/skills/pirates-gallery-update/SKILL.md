@@ -124,6 +124,13 @@ About 5 to 15 minutes per 500 photos on 4 cores.
 - The reader only reads a number for about 7 % of the people in a photo. The number mostly helps at the edges; the face does most of the work.
 - Review sheets mark how each tag was made: no label = face, `#N+face`, `#N only`, or `burst`. Number-only tiles show the torso, because there's no face.
 
+**Manual tagging: the gallery's Untagged view**
+- The Players row on the site ends with an **Untagged** chip. It shows every photo nobody is tagged in, grouped by game.
+- The owner tags from the viewer's Tag button. Each save goes straight into the private tags JSON, so the gallery updates at once. The viewer then moves on to the next photo.
+- **"No Pirates player in this photo"** saves the reserved tag `No player`. That takes the photo off the list without tagging anyone.
+  - `gallery.py listing()` strips `No player`, so it never becomes a "player": no reference, no cover, no review sheet.
+- Hand tags are the best references. The next run's `refs` builds each player's face reference from her newest tagged photos, so manual tags improve the automatic matching.
+
 **apply: writing the results**
 - `addTags` merges the new tags into the private tags JSON. It only adds; it never removes the owner's manual edits.
 - Blurry photos are moved.

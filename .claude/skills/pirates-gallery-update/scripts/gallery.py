@@ -86,8 +86,16 @@ def api(action=None, **body):
             time.sleep(5 * (attempt + 1))
 
 
+NO_PLAYER = "No player"          # owner's marker (gallery Untagged view): checked, no Pirates player in it
+
+
 def listing():
     d = api()
+    d["roster"] = [n for n in d.get("roster", []) if n != NO_PLAYER]
+    for a in d.get("albums", []):
+        for it in a.get("items", []):
+            if NO_PLAYER in it.get("players", []):
+                it["players"] = [n for n in it["players"] if n != NO_PLAYER]
     save("albums.json", d)
     return d
 
