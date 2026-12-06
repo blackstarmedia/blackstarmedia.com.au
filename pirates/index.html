@@ -100,6 +100,8 @@
     .chip:hover { border-color: var(--team-accent); }
     .chip img { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; background: var(--surface-2); }
     .chip .n { color: var(--muted); font-size: .8rem; font-weight: 400; }
+    .chip.untagged { border-style: dashed; }
+    .tag-none { display: block; margin: -4px 0 12px; }
     .lb-names { color: var(--team-accent); font-weight: 700; margin-left: 8px; }
     .tag-panel {
       position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; background: var(--surface);
@@ -170,6 +172,8 @@
       position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
       background: linear-gradient(transparent 50%, rgba(0,0,0,.45));
     }
+    .thumb.done img { opacity: .35; }
+    .thumb .done-mark { position: absolute; left: 6px; right: 6px; bottom: 6px; padding: 3px 6px; border-radius: 6px; background: rgba(0,0,0,.7); color: #fff; font-size: .72rem; font-weight: 700; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .thumb .play svg { width: 44px; height: 44px; filter: drop-shadow(0 2px 6px rgba(0,0,0,.6)); }
 
     .empty { text-align: center; color: var(--muted); padding: 56px 16px; border: 1px dashed var(--line); border-radius: var(--radius); }
@@ -346,6 +350,8 @@
     var albums = [];
     var roster = [];      // every player name the server knows (including ones with no photos yet)
     var TAG_KEY = "pirates-gallery-tagpw";
+    var NO_PLAYER = "No player";   // tag meaning "checked: no Pirates player in this photo"
+    var untagged = null;           // the Untagged view's list, frozen while it's open so tagged photos stay put
     var current = null;   // album being viewed
     var lbIndex = 0;
 
@@ -432,6 +438,7 @@
       albums = Array.isArray(data) ? data : (data.albums || []);
       roster = Array.isArray(data) ? [] : (data.roster || []);
       $("lock").hidden = true; $("app").hidden = false;
+      untagged = null;                     // fresh data: rebuild the Untagged list from it
       renderAlbums();
       route();
     }
@@ -443,6 +450,7 @@
       albums.forEach(function (a) {
         a.items.forEach(function (it) {
           (it.players || []).forEach(function (n) {
+            if (n === NO_PLAYER) return;
             (map[n] = map[n] || []).push(it);
             var sec = sections[n] = sections[n] || [];
             if (!sec.length || sec[sec.length - 1].album !== a) sec.push({ album: a, count: 0 });
@@ -458,6 +466,20 @@
       });
     }
 
+    // Every photo nobody has tagged yet, a section per game (for manual tagging).
+    function untaggedAlbum() {
+      var items = [], sections = [];
+      albums.forEach(function (a) {
+        a.items.forEach(function (it) {
+          if (it.type !== "image" || (it.players && it.players.length)) return;
+          items.push(it);
+          if (!sections.length || sections[sections.length - 1].album !== a) sections.push({ album: a, count: 0 });
+          sections[sections.length - 1].count++;
+        });
+      });
+      return { id: "untagged", title: "Untagged photos", url: DRIVE_FOLDER, items: items, sections: sections, player: true, untagged: true };
+    }
+
     function renderPlayers() {
       var list = playerAlbums(), wrap = $("players");
       wrap.innerHTML = "";
@@ -469,6 +491,13 @@
         a.appendChild(el("span", "n", String(p.items.length)));
         wrap.appendChild(a);
       });
+      var u = untaggedAlbum();
+      if (u.items.length) {
+        var c = el("a", "chip untagged"); c.href = "#/untagged";
+        c.appendChild(el("span", null, "Untagged")); c.appendChild(el("span", "n", String(u.items.length)));
+        wrap.appendChild(c);
+        $("players-section").hidden = false;
+      }
     }
 
     function renderAlbums() {
@@ -517,7 +546,7 @@
 
     function renderAlbum(a) {
       current = a;
-      $("album-date").textContent = a.player ? a.items.length + " photos · " + a.sections.length + (a.sections.length === 1 ? " game" : " games") : fmtDate(a.date);
+      $("album-date").textContent = a.untagged ? a.items.length + " to tag · tap a photo, then the tag button" : a.player ? a.items.length + " photos · " + a.sections.length + (a.sections.length === 1 ? " game" : " games") : fmtDate(a.date);
       $("album-title").textContent = a.title;
       $("album-drive").href = a.url || DRIVE_FOLDER;
       var grid = $("grid");
@@ -546,6 +575,7 @@
         b.setAttribute("aria-label", (item.type === "video" ? "Play video " : "Open photo ") + (i + 1));
         var img = el("img"); img.loading = "lazy"; img.alt = ""; img.src = thumbUrl(item.id, 500);
         b.appendChild(img);
+        if (a.untagged) markDone(b, item);
         if (item.type === "video") {
           var p = el("span", "play");
           p.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="rgba(0,0,0,.55)"/><path d="M10 8l6 4-6 4z" fill="#fff"/></svg>';
@@ -556,12 +586,22 @@
       });
     }
 
+    function markDone(b, item) {
+      var done = !!(item.players && item.players.length);
+      b.classList.toggle("done", done);
+      var m = b.querySelector(".done-mark");
+      if (!done) { if (m) m.remove(); return; }
+      if (!m) { m = el("span", "done-mark"); b.appendChild(m); }
+      m.textContent = "✓ " + item.players.join(", ");
+    }
+
     // ---------- routing (#/album/<id>) ----------
     function route() {
       if (!albums.length && $("app").hidden) return;
       var m = location.hash.match(/^#\/album\/(.+)$/), pm = location.hash.match(/^#\/player\/(.+)$/);
       var a = m && albums.filter(function (x) { return x.id === decodeURIComponent(m[1]); })[0];
       if (pm) a = playerAlbums().filter(function (x) { return x.title === decodeURIComponent(pm[1]); })[0];
+      if (location.hash === "#/untagged") a = untagged = untagged || untaggedAlbum(); else untagged = null;
       if (a) {
         renderAlbum(a);
         $("albums-view").hidden = true; $("album-view").hidden = false;
@@ -699,18 +739,27 @@
     }
     function renderToggles() {
       var wrap = $("tag-toggles"); wrap.innerHTML = "";
-      var names = roster.slice();
-      pending.forEach(function (n) { if (names.indexOf(n) < 0) names.push(n); });
+      var names = roster.filter(function (n) { return n !== NO_PLAYER; });
+      pending.forEach(function (n) { if (n !== NO_PLAYER && names.indexOf(n) < 0) names.push(n); });
       names.forEach(function (n) {
         var b = el("button", "tag-toggle", n); b.type = "button";
         b.setAttribute("aria-pressed", pending.indexOf(n) >= 0 ? "true" : "false");
         b.addEventListener("click", function () {
           var k = pending.indexOf(n);
           if (k >= 0) pending.splice(k, 1); else pending.push(n);
-          b.setAttribute("aria-pressed", k >= 0 ? "false" : "true");
+          pending = pending.filter(function (x) { return x !== NO_PLAYER; });
+          renderToggles();
         });
         wrap.appendChild(b);
       });
+      // "No Pirates player": takes the photo off the Untagged list without tagging anyone
+      var none = el("button", "tag-toggle tag-none", "No Pirates player in this photo"); none.type = "button";
+      none.setAttribute("aria-pressed", pending.indexOf(NO_PLAYER) >= 0 ? "true" : "false");
+      none.addEventListener("click", function () {
+        pending = pending.indexOf(NO_PLAYER) >= 0 ? [] : [NO_PLAYER];
+        renderToggles();
+      });
+      wrap.appendChild(none);
     }
     $("lb-tag").addEventListener("click", openTagPanel);
     Array.prototype.forEach.call(document.querySelectorAll("[data-tag-cancel]"), function (b) { b.addEventListener("click", closeTagPanel); });
@@ -747,6 +796,12 @@
           roster = res.roster || roster;
           set("sessionStorage", DATA_KEY, JSON.stringify({ albums: albums, roster: roster }));
           renderPlayers(); renderLbLabel(); closeTagPanel();
+          if (current && current.untagged) {
+            var b = $("grid").querySelectorAll(".thumb")[lbIndex];
+            if (b) markDone(b, item);
+            $("album-date").textContent = untaggedAlbum().items.length + " left to tag";
+            if (lbIndex < current.items.length - 1) go(1);   // straight on to the next photo
+          }
         })
         .catch(function (code) {
           if (code === "bad_tag_password") { del("sessionStorage", TAG_KEY); $("tag-edit").hidden = true; $("tag-auth").hidden = false; $("tag-auth-msg").textContent = tagErrorText(code); }
