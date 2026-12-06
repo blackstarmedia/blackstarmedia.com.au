@@ -1213,7 +1213,9 @@ def cmd_stats():
         top = [{"name": r["name"], "pts": r["pts"]} for r in rows if r["pts"] == best and best > 0]
         out[aid] = {"us": int(g["us"]), "them": int(g["them"]), "top": top, "players": rows}
     r = api("setResults", results=out)
-    print("games set:", r.get("set"), "| albums with results:", len(r.get("results", {})))
+    if "set" not in r:   # an old deployment ignores unknown actions and just returns the album list
+        raise SystemExit("Apps Script is out of date (no setResults): paste scripts/pirates-gallery.gs and deploy a new version")
+    print("games set:", r["set"], "| albums with results:", len(r["results"]))
 
 
 def cmd_verify():
