@@ -58,7 +58,7 @@ def load(name):
 
 def save(name, obj):
     with open(p(name), "w") as f:
-        json.dump(obj, f, indent=1)
+        json.dump(obj, f, indent=1, default=float)
 
 
 # ---------------------------------------------------------------- gallery API
@@ -312,7 +312,7 @@ def get_photo(fid):
 
 def cmd_download():
     os.makedirs(p("photos"), exist_ok=True)
-    pend = load("pending.json")
+    pend = load("pending.json") if os.path.exists(p("pending.json")) else {"loose": [], "inFolders": []}
     new = [f["id"] for f in images(pend["loose"] + pend["inFolders"])]
     d = listing()
     tagged = defaultdict(list)          # newest albums first, so references follow the current look
@@ -595,6 +595,276 @@ def cmd_apply():
     print("watermark now", r["since"])
 
 
+# ---------------------------------------------------------------- covers (album thumbnails)
+# One cover per game folder: a sharp action shot of ONE player - running stride, ball close by,
+# whole body in frame. Players rotate: oldest album first, nobody repeats until every player has
+# had a cover. The page draws the crest, date and game over it; we only store
+# {photo, x, y (focus %), player} via the setCovers action.
+
+COVER_POOL = 40            # candidate photos checked per player per album
+COVER_MIN_SCORE = 0.35     # below this a shot isn't "in action" enough; try the next player
+
+
+def letterbox(img, size):
+    import numpy as np
+    from PIL import Image
+    w, h = img.size; r = size / max(w, h)
+    nw, nh = int(round(w * r)), int(round(h * r))
+    canvas = Image.new("RGB", (size, size), (114, 114, 114))
+    px, py = (size - nw) // 2, (size - nh) // 2
+    canvas.paste(img.resize((nw, nh)), (px, py))
+    return np.asarray(canvas, dtype=np.float32).transpose(2, 0, 1)[None] / 255.0, r, px, py
+
+
+def nms(boxes, sc, thr=0.5):
+    import numpy as np
+    order = sc.argsort()[::-1]; keep = []
+    area = lambda k: (boxes[k, 2] - boxes[k, 0]) * (boxes[k, 3] - boxes[k, 1])
+    while order.size:
+        i = order[0]; keep.append(i); rest = order[1:]
+        xx1 = np.maximum(boxes[i, 0], boxes[rest, 0]); yy1 = np.maximum(boxes[i, 1], boxes[rest, 1])
+        xx2 = np.minimum(boxes[i, 2], boxes[rest, 2]); yy2 = np.minimum(boxes[i, 3], boxes[rest, 3])
+        inter = (xx2 - xx1).clip(0) * (yy2 - yy1).clip(0)
+        order = rest[inter / (area(i) + area(rest) - inter + 1e-6) < thr]
+    return keep
+
+
+def decode(out, r, px, py, w, h, conf_row, thr):
+    import numpy as np
+    sc = out[conf_row]; keep = sc > thr
+    b = out[:4, keep].T; sc = sc[keep]
+    boxes = np.stack([((b[:, 0] - b[:, 2] / 2 - px) / r).clip(0, w), ((b[:, 1] - b[:, 3] / 2 - py) / r).clip(0, h),
+                      ((b[:, 0] + b[:, 2] / 2 - px) / r).clip(0, w), ((b[:, 1] + b[:, 3] / 2 - py) / r).clip(0, h)], 1)
+    return boxes, sc, keep
+
+
+def balls(img):
+    """Basketball boxes (COCO 'sports ball'), detected at 960 px so a ball across the court still shows."""
+    x, r, px, py = letterbox(img, 960)
+    out = sess.run(None, {"images": x})[0][0]
+    boxes, sc, _ = decode(out, r, px, py, *img.size, 4 + 32, 0.20)
+    return [tuple(boxes[i]) + (float(sc[i]),) for i in nms(boxes, sc)]
+
+
+def poses(img):
+    """[(box(4), score, keypoints 17x3 in image px)] from YOLO11n-pose."""
+    import numpy as np
+    x, r, px, py = letterbox(img, 640)
+    out = psess.run(None, {"images": x})[0][0]
+    boxes, sc, keep = decode(out, r, px, py, *img.size, 4, 0.30)
+    k = out[5:, keep].T.reshape(-1, 17, 3).copy()
+    k[:, :, 0] = (k[:, :, 0] - px) / r; k[:, :, 1] = (k[:, :, 1] - py) / r
+    return [(boxes[i], float(sc[i]), k[i]) for i in nms(boxes, sc)]
+
+
+def _cover_init():
+    global psess, REF
+    import numpy as np, onnxruntime as ort
+    _yolo_init(); _face_init()
+    so = ort.SessionOptions(); so.intra_op_num_threads = 1
+    psess = ort.InferenceSession(p("models", "yolo11n-pose.onnx"), so)
+    r = np.load(p("refs.npz")); REF = dict(zip([str(n) for n in r["names"]], r["cents"]))
+
+
+def _angle(a, b, c):
+    import numpy as np
+    v1, v2 = a[:2] - b[:2], c[:2] - b[:2]
+    return float(np.degrees(np.arccos(np.clip(v1 @ v2 / (np.linalg.norm(v1) * np.linalg.norm(v2) + 1e-6), -1, 1))))
+
+
+def _cover(job):
+    """Score one photo as a cover for `player`. None if she isn't found or the shot doesn't qualify."""
+    import numpy as np
+    pid, player = job
+    try:
+        img = open_img(pid)
+    except Exception:
+        return None
+    W_, H_ = img.size; im = np.array(img)
+    best = None                                   # her face = closest face to her reference
+    for r in det(im, 1):
+        if r.width() < MIN_FACE:
+            continue
+        e = np.array(rec.compute_face_descriptor(im, sp(im, r), 1))
+        d = float(np.linalg.norm(e - REF[player]))
+        if best is None or d < best[0]:
+            best = (d, r)
+    if not best or best[0] > 0.45:
+        return None
+    fr = best[1]; fx, fy = (fr.left() + fr.right()) / 2, (fr.top() + fr.bottom()) / 2
+    mine = [(b, s, k) for b, s, k in poses(img)
+            if b[0] <= fx <= b[2] and b[1] <= fy <= b[1] + 0.4 * (b[3] - b[1])]
+    if not mine:
+        return None
+    b, _, k = min(mine, key=lambda t: (t[0][2] - t[0][0]) * (t[0][3] - t[0][1]))
+    bw, bh = b[2] - b[0], b[3] - b[1]
+    area = bw * bh / (W_ * H_)
+    hip_l, hip_r, kn_l, kn_r, an_l, an_r = k[11], k[12], k[13], k[14], k[15], k[16]
+    legs = min(kn_l[2], kn_r[2], an_l[2], an_r[2]) > 0.45 and b[3] < H_ - 2   # both legs + feet in frame
+    stride = abs(an_l[0] - an_r[0]) / bh                 # feet apart front-to-back
+    lift = abs(an_l[1] - an_r[1]) / bh                   # one foot off the floor
+    ang_l, ang_r = _angle(hip_l, kn_l, an_l), _angle(hip_r, kn_r, an_r)
+    bend = max(0.0, 165 - min(ang_l, ang_r)) / 60       # knee drive
+    asym = min(abs(ang_l - ang_r) / 50, 1.0)             # legs doing different things = mid-stride
+    # running = one foot up and knees working unevenly; a wide flat-footed stance is not running
+    action = min(lift, 0.3) * 3.0 + asym * 0.6 + min(stride, 0.5) * 0.5 + min(bend, 1.0) * 0.2
+    near = [bl for bl in balls(img)
+            if b[0] - 0.6 * bw <= (bl[0] + bl[2]) / 2 <= b[2] + 0.6 * bw and b[1] - 0.2 * bh <= (bl[1] + bl[3]) / 2 <= b[3]]
+    bb = max(near, key=lambda bl: bl[4]) if near else None
+    ball = bb[4] if bb else 0.0
+    sharp = _sharp(img.crop(tuple(int(v) for v in b)))
+    ok = legs and ball >= 0.25 and sharp >= BLUR_MIN and 0.05 <= area <= 0.55
+    score = action + 0.3 * ball + 0.15 * min(sharp / 800, 1) + (0.1 if 0.12 <= area <= 0.4 else 0)
+    return {"photo": pid, "player": player, "ok": bool(ok), "score": round(score, 3), "action": round(action, 3),
+            "stride": round(stride, 2), "lift": round(lift, 2), "bend": round(bend, 2), "ball": round(ball, 2),
+            "sharp": round(sharp), "area": round(area, 3), "face_dist": round(best[0], 3),
+            "asym": round(asym, 2),
+            # crop focus: across, midway between her and the ball; down, her upper body
+            "x": round(100 * ((b[0] + b[2]) / 2 + ((bb[0] + bb[2]) / 2 if bb else (b[0] + b[2]) / 2)) / 2 / W_),
+            "y": round(100 * (b[1] + 0.4 * bh) / H_),   # upper body: the caption covers the bottom
+            "box": [int(v) for v in b]}
+
+
+def cmd_covers():
+    """Pick covers for albums that don't have a valid one (`--rebuild`: all albums). Writes covers.json
+    and covers/sheet.jpg for a visual check; `covers --apply` saves them to the gallery."""
+    import numpy as np
+    from multiprocessing import Pool
+    if "--apply" in sys.argv:
+        plan = load("covers.json")
+        if plan["set"]:
+            r = api("setCovers", covers=plan["set"])
+            print("covers saved:", r["set"])
+        return
+    rebuild = "--rebuild" in sys.argv
+    d = listing(); roster = list(d["roster"])
+    have = set(str(n) for n in np.load(p("refs.npz"))["names"])
+    albums = sorted([a for a in d["albums"] if a["id"] != "more" and a["items"]],
+                    key=lambda a: (a["date"], a["title"]))
+    used, history, chosen, report = set(), [], {}, []
+
+    def register(name):
+        nonlocal used
+        used.add(name); history.append(name)
+        if set(roster) <= used:
+            used = set()                                   # everyone has had a turn: new round
+
+    pool = Pool(os.cpu_count() or 4, initializer=_cover_init)
+    for a in albums:
+        ids = {it["id"] for it in a["items"]}
+        cur = a.get("cover")
+        if cur and not rebuild and cur.get("photo") in ids and cur.get("player"):
+            register(cur["player"]); report.append((a, cur, "kept")); continue
+        solo = defaultdict(list); anyt = defaultdict(list)
+        for it in a["items"]:
+            for n in it.get("players", []):
+                anyt[n].append(it["id"])
+                if len(it["players"]) == 1:
+                    solo[n].append(it["id"])
+        fresh = [n for n in roster if n not in used and n in have and anyt[n]]
+        again = [n for n in roster if n in used and n in have and anyt[n]]
+        # in a round, try first the players with the most solo shots in this game (best odds)
+        order = sorted(fresh, key=lambda n: -len(solo[n])) + sorted(again, key=lambda n: history.index(n))
+        pick = None
+        for n in order:
+            good = candidates(a, n, pool)
+            if good:
+                pick = good[0]; pick["alternates"] = [{k: g[k] for k in ("photo", "x", "y", "score")} for g in good[1:6]]
+                break
+            print(f"  {a['date']} {a['title']}: no action shot of {n} with the ball - next player")
+        if pick:
+            register(pick["player"]); chosen[a["id"]] = pick; report.append((a, pick, "new"))
+        else:
+            report.append((a, None, "none"))
+    pool.close()
+    save("covers.json", {"set": {aid: {k: c[k] for k in ("photo", "x", "y", "player")} for aid, c in chosen.items()},
+                         "detail": chosen})
+    sheet(report); alt_sheet(report)
+    for a, c, how in report:
+        who = c["player"] if c else "-"
+        extra = f"score {c['score']} lift {c['lift']} asym {c['asym']} ball {c['ball']}" if how == "new" else ""
+        print(f"{a['date']} {a['title']:<28} {how:<5} {who:<10} {extra}")
+
+
+def candidates(a, n, pool):
+    """Scored cover candidates of player n in album a, best first (qualifying ones only)."""
+    solo = [it["id"] for it in a["items"] if it.get("players") == [n]]
+    cands = solo or [it["id"] for it in a["items"] if n in it.get("players", [])]
+    step = max(1, len(cands) // COVER_POOL); cands = cands[::step][:COVER_POOL]
+    with cf.ThreadPoolExecutor(16) as ex:
+        list(ex.map(get_photo, cands))
+    res = [r for r in pool.map(_cover, [(c, n) for c in cands]) if r]
+    return sorted([r for r in res if r["ok"] and r["score"] >= COVER_MIN_SCORE], key=lambda r: -r["score"])
+
+
+def cmd_covers_try():
+    """`covers_try <albumId> <Player>`: re-pick one album's cover from a given player (e.g. when the
+    automatic pick looks wrong). Check the rotation yourself: use a player who hasn't had a cover
+    this round. Redraws covers/alts.jpg for that album; then covers_pick / covers --apply."""
+    from multiprocessing import Pool
+    aid, n = sys.argv[2], sys.argv[3]
+    d = load("albums.json"); a = next(x for x in d["albums"] if x["id"] == aid)
+    with Pool(os.cpu_count() or 4, initializer=_cover_init) as pool:
+        good = candidates(a, n, pool)
+    if not good:
+        sys.exit(f"no qualifying action shot of {n} in {a['title']}")
+    plan = load("covers.json")
+    pick = good[0]; pick["alternates"] = [{k: g[k] for k in ("photo", "x", "y", "score")} for g in good[1:6]]
+    plan["detail"][aid] = pick; plan["set"][aid] = {k: pick[k] for k in ("photo", "x", "y", "player")}
+    save("covers.json", plan); alt_sheet([(a, pick, "new")])
+    print(a["title"], "->", n, len(good), "options; see covers/alts.jpg")
+
+
+def cmd_covers_pick():
+    """`covers_pick <albumId> <n>`: swap an album's cover for alternate n (1-5) from covers/alts.jpg."""
+    plan = load("covers.json"); aid, n = sys.argv[2], int(sys.argv[3])
+    c = plan["detail"][aid]; alt = c["alternates"][n - 1]
+    plan["set"][aid] = {"photo": alt["photo"], "x": alt["x"], "y": alt["y"], "player": c["player"]}
+    save("covers.json", plan); print("album", aid, "->", plan["set"][aid])
+
+
+def alt_sheet(report):
+    """One row per new cover: the pick (0) then alternates 1-5, cropped as the page will show them."""
+    from PIL import Image, ImageDraw
+    cw, ch = 240, 180; rows = [(a, c) for a, c, how in report if how == "new"]
+    out = Image.new("RGB", (6 * cw, max(1, len(rows)) * (ch + 20)), "white"); dr = ImageDraw.Draw(out)
+    for r, (a, c) in enumerate(rows):
+        for k, alt in enumerate([c] + c.get("alternates", [])):
+            if get_photo(alt["photo"]):
+                out.paste(crop43(alt, cw, ch), (k * cw, r * (ch + 20)))
+            dr.text((k * cw + 4, r * (ch + 20) + ch + 4), f"{k}  {a['date']} {a['title'][:18]} {c['player']}" if k == 0 else str(k), fill="black")
+    out.save(p("covers", "alts.jpg"), quality=85)
+
+
+def crop43(c, cw, ch):
+    img = open_img(c["photo"]); w, h = img.size
+    s = max(cw / w, ch / h); img = img.resize((int(w * s), int(h * s)))
+    x0 = min(max(0, int(img.width * c["x"] / 100 - cw / 2)), img.width - cw)
+    y0 = min(max(0, int(img.height * c["y"] / 100 - ch / 2)), img.height - ch)
+    return img.crop((x0, y0, x0 + cw, y0 + ch))
+
+
+def sheet(report):
+    """Contact sheet of the covers as the page will crop them (4:3 around the focus point)."""
+    from PIL import Image, ImageDraw
+    os.makedirs(p("covers"), exist_ok=True)
+    cw, ch = 400, 300; tiles = []
+    for a, c, how in report:
+        tile = Image.new("RGB", (cw, ch + 22), "white"); dr = ImageDraw.Draw(tile)
+        if c and get_photo(c["photo"]):
+            img = open_img(c["photo"]); w, h = img.size
+            s = max(cw / w, ch / h); img = img.resize((int(w * s), int(h * s)))
+            x0 = min(max(0, int(img.width * c["x"] / 100 - cw / 2)), img.width - cw)
+            y0 = min(max(0, int(img.height * c["y"] / 100 - ch / 2)), img.height - ch)
+            tile.paste(img.crop((x0, y0, x0 + cw, y0 + ch)), (0, 0))
+        dr.text((4, ch + 5), f"{a['date']} {a['title'][:26]} - {c['player'] if c else 'NONE'} ({how})", fill="black")
+        tiles.append(tile)
+    cols = 3; out = Image.new("RGB", (cols * cw, ((len(tiles) + cols - 1) // cols) * (ch + 22)), "white")
+    for i, t in enumerate(tiles):
+        out.paste(t, ((i % cols) * cw, (i // cols) * (ch + 22)))
+    out.save(p("covers", "sheet.jpg"), quality=85)
+
+
 # ---------------------------------------------------------------- 12. verify / 13. clean
 
 def cmd_verify():
@@ -619,7 +889,7 @@ def cmd_verify():
 
 
 def cmd_clean():
-    for name in ("photos", "crops", "review"):
+    for name in ("photos", "crops", "review", "covers"):
         shutil.rmtree(p(name), ignore_errors=True)
     for name in ("faces.json", "faces_emb.npy", "refs.npz", "tag_faces.json"):
         if os.path.exists(p(name)):
