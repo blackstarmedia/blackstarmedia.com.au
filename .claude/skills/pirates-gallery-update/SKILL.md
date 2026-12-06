@@ -153,6 +153,13 @@ About 5 to 15 minutes per 500 photos on 4 cores.
   - For a portrait photo whose head or ball is cut off, lower that cover's `y` in `covers.json`.
   - The caption covers the bottom ~40 % of the card, so the face and ball should sit in the top 60 %.
 
+## Game results: final score and top scorer
+
+- Each game card and game page shows `W 88–65 · Top scorer: <name> 24`. The data comes from the web app's `RESULTS` Script property (private, via `setResults`), never the repo, because it names a player.
+- Source: the owner's Basketball Connect app (scorecard tab). Its sites are blocked from cloud sessions, so the owner sends screenshots.
+- To set one: `python3 $S/gallery.py results <albumId> <our score> <their score> <Name>:<pts>`. List joint top scorers one after another. Album ids come from `albums.json` (after any `listing()`, e.g. `pending`).
+- Use the gallery short name for the scorer; the app shows full names. Final scores can also go in `schedule.json` as the fixture's `result`.
+
 ## Report back
 
 Keep the report short. Avoid player names if the report goes anywhere shared. Include:

@@ -146,6 +146,14 @@
     .card .cap .cap-game { font-family: var(--font-display); font-weight: 700; text-transform: uppercase; line-height: 1; font-size: 1.7rem; margin-top: 3px; }
     .card .cap .cap-opp { font-family: var(--font-display); text-transform: uppercase; font-size: 1.05rem; line-height: 1.15; margin-top: 2px; color: #fff; opacity: .92; }
     .card .cap .cap-opp b { color: var(--team-accent); font-weight: 700; margin-right: 5px; text-transform: none; }
+    .result { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-top: 6px; font-size: .82rem; color: #fff; }
+    .result .wl { font-weight: 800; padding: 1px 6px; border-radius: 4px; font-size: .72rem; letter-spacing: .06em; }
+    .result .wl.w { background: var(--team-accent); color: var(--team-deep); }
+    .result .wl.l { background: rgba(255,255,255,.18); color: #fff; }
+    .result .score { font-family: var(--font-display); font-size: 1.15rem; font-weight: 700; letter-spacing: .02em; }
+    .result .top { opacity: .85; }
+    .album-bar .result { color: var(--text); margin-top: 8px; font-size: .9rem; }
+    .album-bar .result .wl.l { background: var(--surface-2); color: var(--text); }
     .card .meta { padding: 12px 14px 14px; }
     .card .date { color: var(--team-accent); font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
     .card .title { font-family: var(--font-display); font-size: 1.2rem; text-transform: uppercase; margin-top: 2px; line-height: 1.2; }
@@ -537,6 +545,7 @@
         if (a.date) cap.appendChild(el("div", "cap-date", fmtDate(a.date)));
         cap.appendChild(el("div", "cap-game", m ? m[1] : a.title));
         if (m) { var opp = el("div", "cap-opp"); opp.appendChild(el("b", null, "v")); opp.appendChild(document.createTextNode(m[2])); cap.appendChild(opp); }
+        var res = resultLine(a.result); if (res) cap.appendChild(res);
         cover.appendChild(cap);
         card.setAttribute("aria-label", (a.date ? fmtDate(a.date) + ", " : "") + a.title);
         card.appendChild(cover);
@@ -544,10 +553,27 @@
       });
     }
 
+    // "W 88–65 · Top scorer: Name 24" from a.result (final score + our top scorer, set by the pipeline)
+    function resultLine(r) {
+      if (!r || r.us == null || r.them == null) return null;
+      var line = el("div", "result"), win = r.us > r.them, draw = r.us === r.them;
+      line.appendChild(el("span", "wl " + (win ? "w" : "l"), win ? "W" : draw ? "D" : "L"));
+      line.appendChild(el("span", "score", r.us + "–" + r.them));
+      var top = (r.top || []).filter(function (t) { return t && t.name; });
+      if (top.length) {
+        line.appendChild(el("span", "top", "Top scorer: " + top.map(function (t) {
+          return t.name + (t.pts != null ? " " + t.pts : "");
+        }).join(", ")));
+      }
+      return line;
+    }
+
     function renderAlbum(a) {
       current = a;
       $("album-date").textContent = a.untagged ? a.items.length + " to tag · tap a photo, then the tag button" : a.player ? a.items.length + " photos · " + a.sections.length + (a.sections.length === 1 ? " game" : " games") : fmtDate(a.date);
       $("album-title").textContent = a.title;
+      var oldRes = document.querySelector(".album-bar .result"); if (oldRes) oldRes.remove();
+      var res = !a.player && resultLine(a.result); if (res) $("album-title").parentNode.appendChild(res);
       $("album-drive").href = a.url || DRIVE_FOLDER;
       var grid = $("grid");
       grid.innerHTML = "";
