@@ -71,6 +71,14 @@ About 5 to 15 minutes per 500 photos on 4 cores.
   - If the plan looks wrong (one 4-hour game, or 6 games), tune `GAME_GAP_MIN` / `SMALL_GAME` for this run only, then re-run `plan`.
   - In an unattended run, if it still looks wrong, skip `organise`. Run the rest with tagging only, leave the photos loose, and explain in the report. Loose photos still appear on the site as "More photos".
 
+**Fixtures (`schedule.json`): naming the folders**
+- The owner sends fixture screenshots (date, tip-off time in AEST, opponent, venue). Add each one to `schedule.json` and merge it to main, so scheduled runs see it.
+  - `short` is the name used in the folder, e.g. "Seahawks 1".
+  - Set `approx: true` when the tip-off time is a guess.
+- When fixtures exist for a date, `plan` matches each time-group of photos to the nearest tip-off. It names the folder `YYYY-MM-DD Game N v <short>`, where N is the game's order that day. A folder already ending in `v <short>` for that date is reused.
+- A game day with no fixtures falls back to the empty-folder and `Game N` rules above.
+- If photos arrive for a date with no fixture, ask the owner for the fixture in the report.
+
 **download, faces and refs: building each player's face reference**
 - Each player's reference is rebuilt every run, from up to 30 of her already-tagged photos (newest games first).
 - Faces are clustered (Chinese whispers, 0.45), and her largest cluster becomes her reference.

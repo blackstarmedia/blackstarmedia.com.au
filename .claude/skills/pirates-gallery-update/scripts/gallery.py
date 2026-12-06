@@ -186,6 +186,22 @@ def split_games(rows):
     return [[it for _, it in g] for g in games]
 
 
+def by_fixture(date, games, fixtures):
+    """Match each time-cluster to the fixture with the nearest tip-off (clusters that land on the
+    same fixture are merged). Returns (games, folder names) in fixture order."""
+    tip = [datetime.strptime(f"{date} {f['time']}", "%Y-%m-%d %H:%M") for f in fixtures]
+    groups = defaultdict(list)
+    for g in games:
+        t0 = min(datetime.strptime(o["time"][:19], "%Y:%m:%d %H:%M:%S") for o in g)
+        k = min(range(len(tip)), key=lambda i: abs((t0 - tip[i]).total_seconds()))
+        groups[k] += g
+    out_games, names = [], []
+    for k in sorted(groups):
+        out_games.append(sorted(groups[k], key=lambda o: o["time"]))
+        names.append(f"{date} Game {k + 1} v {fixtures[k]['short']}")
+    return out_games, names
+
+
 def cmd_plan():
     pend = load("pending.json"); ex = load("exif.json")
     timed = sorted(((datetime.strptime(o["time"][:19], "%Y:%m:%d %H:%M:%S"), o) for o in ex if o["time"]),
@@ -194,15 +210,35 @@ def cmd_plan():
     for t, o in timed:
         by_date[t.strftime("%Y-%m-%d")].append((t, o))
     folders = pend["folders"]
+    sched = defaultdict(list)
+    sp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "schedule.json")
+    if os.path.exists(sp):
+        for s in json.load(open(sp))["games"]:
+            sched[s["date"]].append(s)
     plan = {"createFolders": [], "moves": [], "games": [], "untimed": []}
     for date in sorted(by_date):
         games = split_games(by_date[date])
+        fixtures = sorted(sched.get(date, []), key=lambda s: s["time"])
+        if fixtures:
+            games, names = by_fixture(date, games, fixtures)
+        else:
+            names = [None] * len(games)
         # existing folders for this date, in game order: empty ones are waiting for these photos
         existing = sorted([f for f in folders if f["name"].startswith(date)], key=lambda f: f["name"])
         waiting = [f for f in existing if f["empty"]]
         used = len(existing)
         for k, g in enumerate(games):
-            if k < len(waiting):
+            if names[k]:
+                # fixture known: reuse a folder already named for this opponent, else create it
+                opp = names[k].split(" v ", 1)[1].lower()
+                same = [f for f in existing if f["name"] == names[k] or f["name"].lower().endswith(" v " + opp)]
+                if same:
+                    dest = {"id": same[0]["id"], "name": same[0]["name"]}
+                elif names[k] in plan["createFolders"]:
+                    dest = {"id": None, "name": names[k]}
+                else:
+                    plan["createFolders"].append(names[k]); dest = {"id": None, "name": names[k]}
+            elif k < len(waiting):
                 dest = {"id": waiting[k]["id"], "name": waiting[k]["name"]}
             else:
                 used += 1
