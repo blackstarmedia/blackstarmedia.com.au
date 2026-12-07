@@ -113,7 +113,7 @@ function doPost(e) {
     return json_({ ok: true, albums: albums, roster: Object.keys(loadTags_().tags), updated: new Date().toISOString() });
   } catch (err) {
     console.error(err);
-    return json_({ ok: false, error: "server_error" });
+    return json_({ ok: false, error: "server_error", detail: String((err && err.message) || err) });
   }
 }
 
@@ -269,12 +269,13 @@ function inGallery_(fileId) {
 
 // ---------- automation: the scheduled new-uploads check ----------
 
-function mediaOf_(it, folder) {
+function mediaOf_(it, folder, after) {
   var out = [];
   while (it.hasNext()) {
     var f = it.next(), mime = f.getMimeType() || "";
     if (mime.indexOf("image/") !== 0 && mime.indexOf("video/") !== 0) continue;
     if (f.isTrashed()) continue;
+    if (after && f.getDateCreated().getTime() <= after) continue;
     out.push({ id: f.getId(), name: f.getName(), mime: mime, created: f.getDateCreated().toISOString(),
                folderId: folder ? folder.getId() : CONFIG.ROOT_FOLDER_ID, folderName: folder ? folder.getName() : "" });
   }
@@ -285,6 +286,8 @@ function mediaOf_(it, folder) {
 // game folders since the last processed run (Script property LAST_PROCESSED).
 function pending_() {
   var since = PropertiesService.getScriptProperties().getProperty("LAST_PROCESSED") || "";
+  var after = since ? new Date(since + "Z").getTime() : 0;   // LAST_PROCESSED is UTC, no zone suffix
+  if (isNaN(after)) after = 0;
   var root = DriveApp.getFolderById(CONFIG.ROOT_FOLDER_ID);
   var out = { ok: true, since: since || null, now: new Date().toISOString(),
               loose: mediaOf_(root.getFiles(), null), inFolders: [], folders: [] };
@@ -292,8 +295,9 @@ function pending_() {
   while (fs.hasNext()) {
     var f = fs.next();
     out.folders.push({ id: f.getId(), name: f.getName(), empty: !f.getFiles().hasNext() });
-    if (since) out.inFolders = out.inFolders.concat(
-      mediaOf_(f.searchFiles("createdDate > '" + since + "' and trashed = false"), f));
+    // Filter by date here rather than with a Drive search query: Drive started
+    // rejecting the "createdDate > ..." query ("Invalid argument: q") in Dec 2026.
+    if (after) out.inFolders = out.inFolders.concat(mediaOf_(f.getFiles(), f, after));
   }
   return out;
 }
