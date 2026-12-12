@@ -914,6 +914,7 @@ def cmd_apply():
 TOP5_POOL = 90                  # photos of each player scored for her Top 5 (spread over all her games)
 TOP5_FACE = 0.40                # Top 5: face must clearly be her (same bar as a face tag)
 TOP5_FACE_W = 0.03              # ...and prominent: face width >= 3 % of the photo width
+TOP5_SHARP = 45                 # ...and sharp: a tight face crop scores far lower than a body (~40-150 in focus)
 COVER_POOL = 40            # candidate photos checked per player per album
 COVER_MIN_SCORE = 0.35     # below this a shot isn't "in action" enough; try the next player
 
@@ -1203,7 +1204,7 @@ def _top5(job):
     d, fr = best
     fw = fr.width() / W_
     face_sharp = _sharp(img.crop((max(0, fr.left()), max(0, fr.top()), min(W_, fr.right()), min(H_, fr.bottom()))))
-    if fw < TOP5_FACE_W or face_sharp < BLUR_MIN:
+    if fw < TOP5_FACE_W or face_sharp < TOP5_SHARP:
         return None
     bl = balls(img)
     if not bl:
@@ -1223,7 +1224,7 @@ def _top5(job):
                         in_hand, bb = x[4], x
     prominence = min(fw / 0.08, 1.0)
     score = (1.0 if in_hand else 0.0) + 0.4 * (in_hand or ball) + 1.0 * prominence \
-        + 0.3 * min(face_sharp / 800, 1) + 0.3 * (1 - d / TOP5_FACE)
+        + 0.3 * min(face_sharp / 150, 1) + 0.3 * (1 - d / TOP5_FACE)
     # crop focus for the page's square tiles: between her face and the ball
     bx, by = (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2
     return {"photo": pid, "player": player, "score": round(score, 3), "in_hand": bool(in_hand),

@@ -163,7 +163,7 @@ About 5 to 15 minutes per 500 photos on 4 cores.
 - **A qualifying shot needs all of these:**
   - her face clearly matches her reference (≤ 0.40), the same bar as a face tag
   - her face is prominent: at least 3 % of the photo's width
-  - her face is sharp (≥ 260)
+  - her face is sharp (≥ 45 on the tight face crop; faces are smooth, so this scale is much lower than the body's 260)
   - a basketball is in the frame (COCO "sports ball" ≥ 0.20, at 960 px)
 - **Ranking:**
   - ball in her hands (within reach of a wrist, from YOLO11n-pose) counts most
