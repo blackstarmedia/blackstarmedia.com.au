@@ -1181,11 +1181,15 @@ def sheet(report):
 
 # ---------------------------------------------------------------- Top 5 per player (highlights)
 
+TOP5_RELAXED = (0.45, 0.02, 35)  # second pass for a player with < 5 picks: face distance, width, sharpness
+
+
 def _top5(job):
     """Score one photo for player's Top 5: a clear, prominent face that is hers, a ball in her hands
     (best) or at least in frame. None if it doesn't qualify."""
     import numpy as np
-    pid, player = job
+    pid, player = job[:2]
+    max_d, min_w, min_sharp = job[2] if len(job) > 2 else (TOP5_FACE, TOP5_FACE_W, TOP5_SHARP)
     try:
         img = open_img(pid)
     except Exception:
@@ -1199,12 +1203,12 @@ def _top5(job):
         d = float(np.linalg.norm(e - REF[player]))
         if best is None or d < best[0]:
             best = (d, r)
-    if not best or best[0] > TOP5_FACE:
+    if not best or best[0] > max_d:
         return None
     d, fr = best
     fw = fr.width() / W_
     face_sharp = _sharp(img.crop((max(0, fr.left()), max(0, fr.top()), min(W_, fr.right()), min(H_, fr.bottom()))))
-    if fw < TOP5_FACE_W or face_sharp < TOP5_SHARP:
+    if fw < min_w or face_sharp < min_sharp:
         return None
     bl = balls(img)
     if not bl:
@@ -1224,7 +1228,7 @@ def _top5(job):
                         in_hand, bb = x[4], x
     prominence = min(fw / 0.08, 1.0)
     score = (1.0 if in_hand else 0.0) + 0.4 * (in_hand or ball) + 1.0 * prominence \
-        + 0.3 * min(face_sharp / 150, 1) + 0.3 * (1 - d / TOP5_FACE)
+        + 0.3 * min(face_sharp / 150, 1) + 0.3 * max(0.0, 1 - d / TOP5_FACE)
     # crop focus for the page's square tiles: between her face and the ball
     bx, by = (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2
     return {"photo": pid, "player": player, "score": round(score, 3), "in_hand": bool(in_hand),
@@ -1242,6 +1246,8 @@ def cmd_top5():
     if "--apply" in sys.argv:
         plan = load("top5.json")
         r = api("setTop5", top5={n: [{k: c[k] for k in ("photo", "x", "y")} for c in v] for n, v in plan.items()})
+        if "set" not in r:
+            sys.exit("Apps Script is out of date (no setTop5): the owner needs to paste and redeploy scripts/pirates-gallery.gs")
         print("top 5 saved:", r["set"], "players")
         return
     d = listing(); have = set(str(n) for n in np.load(p("refs.npz"))["names"])
@@ -1268,18 +1274,14 @@ def cmd_top5():
             step = max(1, len(ph) // TOP5_POOL); cands = ph[::step][:TOP5_POOL]
         with cf.ThreadPoolExecutor(16) as ex:
             list(ex.map(get_photo, cands))
-        res = sorted([r for r in pool.map(_top5, [(c, n) for c in dict.fromkeys(cands)]) if r], key=lambda r: -r["score"])
-        times = capture_times([r["photo"] for r in res])
-        picks, per_game = [], defaultdict(int)
-        for r in res:
-            t = times.get(r["photo"])
-            if per_game[game.get(r["photo"])] >= 2:
-                continue
-            if t is not None and any(abs(t - times.get(q["photo"], -1e9)) < 30 for q in picks):
-                continue
-            picks.append(r); per_game[game.get(r["photo"])] += 1
-            if len(picks) == 5:
-                break
+        cands = list(dict.fromkeys(cands))
+        res = sorted([r for r in pool.map(_top5, [(c, n) for c in cands]) if r], key=lambda r: -r["score"])
+        picks = _pick5(res, game)
+        if len(picks) < 5 and newt is None:              # few clean shots: one more pass, slightly relaxed
+            more = [r for r in pool.map(_top5, [(c, n, TOP5_RELAXED) for c in cands]) if r]
+            more = sorted([dict(r, relaxed=True) for r in more if r["photo"] not in {q["photo"] for q in res}],
+                          key=lambda r: -r["score"])
+            res += more; picks = _pick5(picks + more, game)
         out[n] = picks
         print(f"  {n:<10} scored {len(cands):>3}  qualifying {len(res):>3}  picked {len(picks)} "
               f"({sum(r['in_hand'] for r in picks)} ball in hand)")
@@ -1288,6 +1290,22 @@ def cmd_top5():
         out = {**{n: [dict(c, player=n) for c in v] for n, v in cur.items() if n not in out}, **out}
     save("top5.json", out)
     top5_sheets(out)
+
+
+def _pick5(res, game):
+    """Best 5 in score order: no two within 30 s (same play), at most 2 from one game."""
+    times = capture_times([r["photo"] for r in res])
+    picks, per_game = [], defaultdict(int)
+    for r in res:
+        t = times.get(r["photo"])
+        if per_game[game.get(r["photo"])] >= 2:
+            continue
+        if t is not None and any(abs(t - times.get(q["photo"], -1e9)) < 30 for q in picks):
+            continue
+        picks.append(r); per_game[game.get(r["photo"])] += 1
+        if len(picks) == 5:
+            break
+    return picks
 
 
 def top5_sheets(out):
