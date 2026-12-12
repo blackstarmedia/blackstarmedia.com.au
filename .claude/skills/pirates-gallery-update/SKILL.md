@@ -172,7 +172,8 @@ About 5 to 15 minutes per 500 photos on 4 cores.
 - `top5` scores up to 90 of each player's tagged photos, fewest other players first, spread over all her games. That takes about 20 minutes for the whole team.
 - `top5 --new` (scheduled runs) only re-scores each player's current five plus her photos tagged in this run, so the five can only get better.
 - Look at `top5/<Name>.jpg` before `--apply`. If a pick is wrong (an opponent's ball, an awkward face), remove it from `top5.json` and re-run with `--apply`.
-  - Fewer than 5 means she had fewer qualifying shots. Her section shows what there is.
+  - A player with fewer than 5 gets a second, slightly relaxed pass: face ≤ 0.45, width ≥ 2 %, sharpness ≥ 35. The ball rule stays. Those picks are marked `relaxed` in `top5.json`; check them closely.
+  - Fewer than 5 after that means she had fewer qualifying shots. Her section shows what there is.
 - The page only shows picks still tagged to her, so un-tagging a photo also removes it from her Top 5.
 
 ## Game results: final score and top scorer
