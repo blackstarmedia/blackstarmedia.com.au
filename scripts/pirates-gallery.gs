@@ -104,13 +104,15 @@ function doPost(e) {
     if (body.action === "markProcessed") return json_(tagAuthError_(body) || markProcessed_(body.until));
     if (body.action === "setCovers") return json_(tagAuthError_(body) || setCovers_(body.covers));
     if (body.action === "setResults") return json_(tagAuthError_(body) || setResults_(body.results));
+    if (body.action === "setTop5") return json_(tagAuthError_(body) || setTop5_(body.top5));
 
     var albums = getAlbums_(), covers = loadCovers_(), results = loadResults_();
     albums.forEach(function (a) {
       if (covers[a.id]) a.cover = covers[a.id];
       if (results[a.id]) a.result = results[a.id];
     });
-    return json_({ ok: true, albums: albums, roster: Object.keys(loadTags_().tags), updated: new Date().toISOString() });
+    return json_({ ok: true, albums: albums, roster: Object.keys(loadTags_().tags), top5: loadTop5_(),
+                   updated: new Date().toISOString() });
   } catch (err) {
     console.error(err);
     return json_({ ok: false, error: "server_error", detail: String((err && err.message) || err) });
@@ -432,6 +434,31 @@ function setResults_(results) {
   props.setProperty("RESULTS", JSON.stringify(all));
   CacheService.getScriptCache().remove("albums");
   return { ok: true, set: set, results: all };
+}
+
+// ---------- Top 5 per player: {name: [{photo, x, y}]} in Script property TOP5 ----------
+// Each player's five best action shots (her face clear, ball in hand or in frame), picked by the pipeline.
+function loadTop5_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty("TOP5") || "{}"); }
+  catch (_) { return {}; }
+}
+
+// Merge {name: [{photo, x, y}, ...] | null}; null removes that player's Top 5.
+function setTop5_(top5) {
+  if (!top5 || typeof top5 !== "object") return { ok: false, error: "bad_top5" };
+  var all = loadTop5_(), set = 0;
+  var num = function (v) { v = Number(v); return isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : 50; };
+  Object.keys(top5).forEach(function (raw) {
+    var name = cleanName_(raw), list = top5[raw];
+    if (!name) return;
+    if (list === null) { delete all[name]; return; }
+    if (!Array.isArray(list)) return;
+    all[name] = list.filter(function (c) { return c && inGallery_(String(c.photo || "")); }).slice(0, 5)
+      .map(function (c) { return { photo: String(c.photo), x: num(c.x), y: num(c.y) }; });
+    set++;
+  });
+  PropertiesService.getScriptProperties().setProperty("TOP5", JSON.stringify(all));
+  return { ok: true, set: set, top5: all };
 }
 
 function markProcessed_(until) {

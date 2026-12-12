@@ -238,6 +238,18 @@
       .sb-table th, .sb-table td { padding-left: 4px; padding-right: 4px; }
     }
 
+    .top5 { margin-bottom: 26px; }
+    .top5-row { display: grid; gap: 6px; grid-template-columns: repeat(2, 1fr); }
+    .top5-row .t5 { position: relative; aspect-ratio: 1; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: var(--surface-2); cursor: zoom-in; }
+    .top5-row .t5:first-child { grid-column: 1 / -1; aspect-ratio: 4 / 3; }
+    .top5-row .t5 img { width: 100%; height: 100%; object-fit: cover; transition: transform .3s; }
+    .top5-row .t5:hover img { transform: scale(1.04); }
+    .top5-row .t5 .rank { position: absolute; left: 8px; top: 8px; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 999px; background: var(--team-accent); color: var(--team-deep); font-family: var(--font-display); font-weight: 700; font-size: 1rem; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 6px rgba(0,0,0,.4); }
+    .top5-row .t5:focus-visible { outline: 3px solid var(--team-accent); outline-offset: 2px; }
+    @media (min-width: 700px) {
+      .top5-row { gap: 8px; grid-template-columns: 2fr 1fr 1fr; grid-template-rows: 1fr 1fr; }
+      .top5-row .t5:first-child { grid-column: 1; grid-row: 1 / span 2; aspect-ratio: auto; }
+    }
     .grid { display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
     @media (min-width: 700px) { .grid { gap: 8px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); } }
     .thumb { position: relative; aspect-ratio: 1; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: var(--surface-2); cursor: zoom-in; }
@@ -349,6 +361,10 @@
           <a class="btn" id="album-drive" target="_blank" rel="noopener">Download from Drive</a>
         </div>
         <div id="scoreboard"></div>
+        <section class="top5" id="top5" hidden>
+          <div class="section-head"><h2>Top 5</h2><span class="count">Best action shots</span></div>
+          <div class="top5-row" id="top5-row"></div>
+        </section>
         <div class="grid" id="grid"></div>
       </section>
     </main>
@@ -426,6 +442,7 @@
     var albums = [];
     var roster = [];      // every player name the server knows (including ones with no photos yet)
     var TAG_KEY = "pirates-gallery-tagpw";
+    var top5 = {};                 // {player: [{photo, x, y}]}: her five best action shots
     var NO_PLAYER = "No player";   // tag meaning "checked: no Pirates player in this photo"
     var untagged = null;           // the Untagged view's list, frozen while it's open so tagged photos stay put
     var current = null;   // album being viewed
@@ -462,7 +479,7 @@
       .then(function (r) { return r.json().catch(function () { throw "bad_response"; }); })
       .then(function (res) {
         if (!res || !res.ok) throw (res && res.error) || "server_error";
-        return { albums: res.albums || [], roster: res.roster || [] };
+        return { albums: res.albums || [], roster: res.roster || [], top5: res.top5 || {} };
       });
     }
 
@@ -513,6 +530,7 @@
     function showGallery(data) {
       albums = Array.isArray(data) ? data : (data.albums || []);
       roster = Array.isArray(data) ? [] : (data.roster || []);
+      top5 = Array.isArray(data) ? {} : (data.top5 || {});
       $("lock").hidden = true; $("app").hidden = false;
       untagged = null;                     // fresh data: rebuild the Untagged list from it
       renderAlbums();
@@ -704,6 +722,7 @@
       $("album-drive").href = a.url || DRIVE_FOLDER;
       var grid = $("grid");
       grid.innerHTML = "";
+      renderTop5(a);
       if (!a.items.length) {
         var e = el("div", "empty"); e.style.gridColumn = "1 / -1";
         e.appendChild(el("strong", null, "Photos coming soon"));
@@ -737,6 +756,28 @@
         b.addEventListener("click", function () { openLightbox(i); });
         grid.appendChild(b);
       });
+    }
+
+    // Player page: her Top 5 highlight shots above the per-game photos (only shots still tagged to her).
+    function renderTop5(a) {
+      var row = $("top5-row"); row.innerHTML = "";
+      var picks = a.player && !a.untagged ? (top5[a.title] || []) : [];
+      var shown = 0;
+      picks.forEach(function (c) {
+        var i = -1;
+        a.items.forEach(function (it, k) { if (i < 0 && it.id === c.photo) i = k; });
+        if (i < 0) return;
+        shown++;
+        var b = el("button", "t5"); b.type = "button";
+        b.setAttribute("aria-label", "Top 5, number " + shown);
+        var img = el("img"); img.loading = "lazy"; img.alt = "";
+        img.src = thumbUrl(c.photo, shown === 1 ? 1200 : 700);
+        img.style.objectPosition = (c.x == null ? 50 : c.x) + "% " + (c.y == null ? 40 : c.y) + "%";
+        b.appendChild(img); b.appendChild(el("span", "rank", String(shown)));
+        b.addEventListener("click", function () { openLightbox(i); });
+        row.appendChild(b);
+      });
+      $("top5").hidden = !shown;
     }
 
     function markDone(b, item) {
@@ -947,7 +988,7 @@
           // the same item object is shared by the game album and the player views
           if (res.players.length) item.players = res.players; else delete item.players;
           roster = res.roster || roster;
-          set("sessionStorage", DATA_KEY, JSON.stringify({ albums: albums, roster: roster }));
+          set("sessionStorage", DATA_KEY, JSON.stringify({ albums: albums, roster: roster, top5: top5 }));
           renderPlayers(); renderLbLabel(); closeTagPanel();
           if (current && current.untagged) {
             var b = $("grid").querySelectorAll(".thumb")[lbIndex];
