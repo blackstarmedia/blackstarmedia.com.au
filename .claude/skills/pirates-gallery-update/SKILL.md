@@ -44,6 +44,9 @@ python3 $S/gallery.py apply
 python3 $S/gallery.py covers       # cover for each folder that has none yet (see "Covers")
 #   look at $WORK/covers/sheet.jpg and covers/alts.jpg; fix with covers_pick / covers_try
 python3 $S/gallery.py covers --apply
+python3 $S/gallery.py top5 --new   # refresh Top 5 for players tagged in this run (see "Top 5")
+#   look at $WORK/top5/<Name>.jpg
+python3 $S/gallery.py top5 --apply
 python3 $S/gallery.py verify
 python3 $S/gallery.py clean        # ALWAYS
 ```
@@ -152,6 +155,25 @@ About 5 to 15 minutes per 500 photos on 4 cores.
   - `covers_try <albumId> <Player>` re-picks from another player who hasn't had a cover this round.
   - For a portrait photo whose head or ball is cut off, lower that cover's `y` in `covers.json`.
   - The caption covers the bottom ~40 % of the card, so the face and ball should sit in the top 60 %.
+
+## Top 5: each player's highlight shots
+
+- Each player's page on the site opens with a **Top 5** section: her five best action shots, ranked. The first is large. Tapping one opens it in the viewer.
+- The picks are stored as `{name: [{photo, x, y}]}` with the `setTop5` action (Script property `TOP5`, private). x and y are the crop focus, between her face and the ball.
+- **A qualifying shot needs all of these:**
+  - her face clearly matches her reference (≤ 0.40), the same bar as a face tag
+  - her face is prominent: at least 3 % of the photo's width
+  - her face is sharp (≥ 260)
+  - a basketball is in the frame (COCO "sports ball" ≥ 0.20, at 960 px)
+- **Ranking:**
+  - ball in her hands (within reach of a wrist, from YOLO11n-pose) counts most
+  - then face size, face sharpness, how sure the face match is, and ball confidence
+- **Variety:** no two picks within 30 s of each other (one per burst or play), and at most 2 from one game.
+- `top5` scores up to 90 of each player's tagged photos, fewest other players first, spread over all her games. That takes about 20 minutes for the whole team.
+- `top5 --new` (scheduled runs) only re-scores each player's current five plus her photos tagged in this run, so the five can only get better.
+- Look at `top5/<Name>.jpg` before `--apply`. If a pick is wrong (an opponent's ball, an awkward face), remove it from `top5.json` and re-run with `--apply`.
+  - Fewer than 5 means she had fewer qualifying shots. Her section shows what there is.
+- The page only shows picks still tagged to her, so un-tagging a photo also removes it from her Top 5.
 
 ## Game results: final score and top scorer
 

@@ -17,6 +17,7 @@ step can be re-run on its own. Run the steps in this order (SKILL.md explains ea
   review    one numbered contact sheet per player     -> review/<Name>.jpg, review/index.json
   apply     add tags, park blurry photos, mark processed
   verify    re-read the gallery and summarise         -> summary.json
+  top5      each player's Top 5 action shots (face + ball); --apply saves, --new for scheduled runs
   results   final score + top scorer for one game (from the owner's scorecard screenshot)
   stats     final score, top scorer and Pirates box score for any number of games (from a JSON file)
   clean     delete photos, faces, crops and embeddings (always run at the end)
@@ -910,6 +911,9 @@ def cmd_apply():
 # had a cover. The page draws the crest, date and game over it; we only store
 # {photo, x, y (focus %), player} via the setCovers action.
 
+TOP5_POOL = 90                  # photos of each player scored for her Top 5 (spread over all her games)
+TOP5_FACE = 0.40                # Top 5: face must clearly be her (same bar as a face tag)
+TOP5_FACE_W = 0.03              # ...and prominent: face width >= 3 % of the photo width
 COVER_POOL = 40            # candidate photos checked per player per album
 COVER_MIN_SCORE = 0.35     # below this a shot isn't "in action" enough; try the next player
 
@@ -1174,6 +1178,131 @@ def sheet(report):
     out.save(p("covers", "sheet.jpg"), quality=85)
 
 
+# ---------------------------------------------------------------- Top 5 per player (highlights)
+
+def _top5(job):
+    """Score one photo for player's Top 5: a clear, prominent face that is hers, a ball in her hands
+    (best) or at least in frame. None if it doesn't qualify."""
+    import numpy as np
+    pid, player = job
+    try:
+        img = open_img(pid)
+    except Exception:
+        return None
+    W_, H_ = img.size; im = np.array(img)
+    best = None
+    for r in det(im, 1):
+        if r.width() < MIN_FACE:
+            continue
+        e = np.array(rec.compute_face_descriptor(im, sp(im, r), 1))
+        d = float(np.linalg.norm(e - REF[player]))
+        if best is None or d < best[0]:
+            best = (d, r)
+    if not best or best[0] > TOP5_FACE:
+        return None
+    d, fr = best
+    fw = fr.width() / W_
+    face_sharp = _sharp(img.crop((max(0, fr.left()), max(0, fr.top()), min(W_, fr.right()), min(H_, fr.bottom()))))
+    if fw < TOP5_FACE_W or face_sharp < BLUR_MIN:
+        return None
+    bl = balls(img)
+    if not bl:
+        return None
+    fx, fy = (fr.left() + fr.right()) / 2, (fr.top() + fr.bottom()) / 2
+    mine = [(b, sc, k) for b, sc, k in poses(img)
+            if b[0] <= fx <= b[2] and b[1] <= fy <= b[1] + 0.4 * (b[3] - b[1])]
+    in_hand, ball, bb = 0.0, max(x[4] for x in bl), max(bl, key=lambda x: x[4])
+    if mine:
+        b, _, k = min(mine, key=lambda t: (t[0][2] - t[0][0]) * (t[0][3] - t[0][1]))
+        bh = b[3] - b[1]
+        for x in bl:                                    # a ball within reach of either wrist = in her hands
+            cx, cy, rad = (x[0] + x[2]) / 2, (x[1] + x[3]) / 2, max(x[2] - x[0], x[3] - x[1])
+            for w in (k[9], k[10]):
+                if w[2] > 0.3 and ((w[0] - cx) ** 2 + (w[1] - cy) ** 2) ** 0.5 < max(1.2 * rad, 0.12 * bh):
+                    if x[4] >= in_hand:
+                        in_hand, bb = x[4], x
+    prominence = min(fw / 0.08, 1.0)
+    score = (1.0 if in_hand else 0.0) + 0.4 * (in_hand or ball) + 1.0 * prominence \
+        + 0.3 * min(face_sharp / 800, 1) + 0.3 * (1 - d / TOP5_FACE)
+    # crop focus for the page's square tiles: between her face and the ball
+    bx, by = (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2
+    return {"photo": pid, "player": player, "score": round(score, 3), "in_hand": bool(in_hand),
+            "ball": round(float(in_hand or ball), 2), "face_w": round(fw, 3), "face_dist": round(d, 3),
+            "face_sharp": round(face_sharp), "x": round(100 * (fx + bx) / 2 / W_), "y": round(100 * (fy * 0.6 + by * 0.4) / H_)}
+
+
+def cmd_top5():
+    """Pick each player's Top 5 action shots -> top5.json + top5/<Name>.jpg; `top5 --apply` saves them.
+    Rules: face clearly hers and prominent, ball in hand preferred (else in frame), sharp face; no two
+    shots from the same moment (30 s) and at most 2 from one game. `--new`: only re-check the current
+    picks plus this run's newly tagged photos (for the scheduled run)."""
+    import numpy as np
+    from multiprocessing import Pool
+    if "--apply" in sys.argv:
+        plan = load("top5.json")
+        r = api("setTop5", top5={n: [{k: c[k] for k in ("photo", "x", "y")} for c in v] for n, v in plan.items()})
+        print("top 5 saved:", r["set"], "players")
+        return
+    d = listing(); have = set(str(n) for n in np.load(p("refs.npz"))["names"])
+    game, by = {}, defaultdict(list)
+    for a in d["albums"]:
+        for it in a["items"]:
+            game[it["id"]] = a["id"]
+            for n in it.get("players", []):
+                if it["type"] == "image":
+                    by[n].append((len(it["players"]), it["id"]))
+    cur = d.get("top5") or {}
+    newt = load("tags_new.json") if "--new" in sys.argv and os.path.exists(p("tags_new.json")) else None
+    os.makedirs(p("photos"), exist_ok=True)
+    out, pool = {}, Pool(os.cpu_count() or 4, initializer=_cover_init)
+    for n in d["roster"]:
+        if n not in have or not by[n]:
+            continue
+        if newt is not None:
+            if not newt.get(n):
+                continue
+            cands = [c["photo"] for c in cur.get(n, [])] + newt[n]
+        else:                                          # fewest other players first, spread over all games
+            ph = [x for _, x in sorted(by[n])]
+            step = max(1, len(ph) // TOP5_POOL); cands = ph[::step][:TOP5_POOL]
+        with cf.ThreadPoolExecutor(16) as ex:
+            list(ex.map(get_photo, cands))
+        res = sorted([r for r in pool.map(_top5, [(c, n) for c in dict.fromkeys(cands)]) if r], key=lambda r: -r["score"])
+        times = capture_times([r["photo"] for r in res])
+        picks, per_game = [], defaultdict(int)
+        for r in res:
+            t = times.get(r["photo"])
+            if per_game[game.get(r["photo"])] >= 2:
+                continue
+            if t is not None and any(abs(t - times.get(q["photo"], -1e9)) < 30 for q in picks):
+                continue
+            picks.append(r); per_game[game.get(r["photo"])] += 1
+            if len(picks) == 5:
+                break
+        out[n] = picks
+        print(f"  {n:<10} scored {len(cands):>3}  qualifying {len(res):>3}  picked {len(picks)} "
+              f"({sum(r['in_hand'] for r in picks)} ball in hand)")
+    pool.close()
+    if newt is not None:
+        out = {**{n: [dict(c, player=n) for c in v] for n, v in cur.items() if n not in out}, **out}
+    save("top5.json", out)
+    top5_sheets(out)
+
+
+def top5_sheets(out):
+    """One strip per player: her 5 picks as the page crops them (square around the focus point)."""
+    from PIL import Image, ImageDraw
+    os.makedirs(p("top5"), exist_ok=True); cell = 300
+    for n, picks in out.items():
+        strip = Image.new("RGB", (5 * cell, cell + 24), "white"); dr = ImageDraw.Draw(strip)
+        for i, c in enumerate(picks):
+            if get_photo(c["photo"]):
+                strip.paste(crop43(c, cell, cell), (i * cell, 0))
+            label = f"{i + 1}  {'in hand' if c.get('in_hand') else 'in frame'}  face {c.get('face_w', '')}"
+            dr.text((i * cell + 4, cell + 6), label, fill="black")
+        strip.save(p("top5", f"{n}.jpg"), quality=85)
+
+
 # ---------------------------------------------------------------- 12. verify / 13. clean
 
 def cmd_results():
@@ -1240,7 +1369,7 @@ def cmd_verify():
 
 
 def cmd_clean():
-    for name in ("photos", "crops", "review", "covers"):
+    for name in ("photos", "crops", "review", "covers", "top5"):
         shutil.rmtree(p(name), ignore_errors=True)
     for name in ("faces.json", "faces_emb.npy", "refs.npz", "tag_faces.json"):
         if os.path.exists(p(name)):
