@@ -46,7 +46,8 @@ Single-page, Apple-inspired dark cinematic design. Pure static HTML/CSS/JS,
 │   ├── email-delivery.gs         # Apps Script web app: email capture + delivery
 │   ├── suno-poster-delivery.gs   # Apps Script web app: suno-poster.html's email gate
 │   ├── suno-visuals-delivery.gs  # Apps Script web app: suno-visuals.html's email gate
-│   └── pirates-gallery.gs        # Apps Script web app: /pirates/ password check + Drive listing
+│   ├── pirates-gallery.gs        # Apps Script web app: /pirates/ password check + Drive listing
+│   └── project-tracker.gs        # Apps Script web app: /projects/ storage, password + reminder emails
 ├── assets/
 │   ├── css/styles.css    # Design system + all components
 │   ├── js/main.js        # Nav, reveals, starfield, lazy embeds
@@ -240,6 +241,24 @@ They appear on the site within ~5 minutes (or tap **Refresh**). Nothing to commi
 **Privacy notes** — the password stops casual access to the album list; the photos
 themselves are served from Drive as "anyone with the link", so a photo URL that
 gets forwarded stays viewable. Use a less guessable password if that matters.
+
+---
+
+## Project tracker (`/projects/`)
+
+Password-protected project manager for the AI MegaVault videos: series and single
+videos, a checklist per stage (idea to review), publish dates and email reminders.
+`noindex`, not linked from the nav, not in `sitemap.xml`, no ads or analytics.
+
+| Piece | Role |
+|---|---|
+| `projects/index.html`, `tracker.js`, `tracker.css` | The page. Checklists for new videos are in `STEPS` at the top of `tracker.js`. |
+| `scripts/project-tracker.gs` | Apps Script web app: password check, storage in a private Google Sheet, reminder emails. |
+
+**Setup** — follow the header of `scripts/project-tracker.gs`, then paste the `/exec`
+URL into `ENDPOINT` in `projects/index.html`. `/projects/?demo` shows sample data.
+
+This repo is public: never commit the password or real project data.
 
 ---
 
