@@ -6,7 +6,7 @@
   var KEY = "bsm-projects";
 
   // Stages follow the yt-content-engine workflow, prep step included.
-  var STAGES = [["idea", "Idea"], ["script", "Script"], ["prep", "Prep"], ["film", "Film"], ["edit", "Edit"],
+  var STAGES = [["idea", "Idea"], ["script", "Script"], ["prep", "Prep"], ["film", "Film or build"], ["edit", "Edit"],
     ["package", "Title and thumbnail"], ["publish", "Publish"], ["review", "Promote and review"]];
   var STEPS = {
     video: {
@@ -25,8 +25,26 @@
       package: ["Write title and hashtags"], publish: ["Post to YouTube", "Post to TikTok and Instagram"],
       review: ["Check results at 48 hours"]
     },
+    quiz: {
+      idea: ["Pick the theme and check no question repeats"], script: ["Write about 45 questions, easy to hard"],
+      prep: ["Check every answer against a source", "Check the spelling"],
+      film: ["Build the episode with host, voice and timer"],
+      edit: ["Check the timing and pictures all the way through", "Listen to the sound", "Approve the final"],
+      package: ["Choose the title", "Make the thumbnail", "Write description and tags"],
+      publish: ["Upload as made for kids and schedule", "Check it is live"],
+      review: ["Check results at 48 hours", "Check results at 7 days"]
+    },
+    setup: {
+      idea: ["Decide the channel name and check trade marks"],
+      film: ["Finish the host character and voice"],
+      package: ["Make the channel icon and banner", "Write the channel description"],
+      publish: ["Create the YouTube channel", "Choose the audience setting", "Set the upload schedule"],
+      review: ["Check progress towards monetisation"]
+    },
     blank: {}
   };
+
+  var TYPES = [["video", "Full video"], ["short", "Short"], ["quiz", "Kids' quiz"], ["setup", "Channel setup"], ["blank", "Start empty"]];
 
   var S = { token: "", projects: [], settings: null, view: "active", open: null, video: null };
 
@@ -296,7 +314,7 @@
   function newDialog() {
     var name = h("input", { required: true, maxlength: 120, placeholder: "e.g. Suno beginner series" });
     var count = h("input", { type: "number", min: 1, max: 20, value: 1, inputmode: "numeric", required: true });
-    var type = select([["video", "Full video"], ["short", "Short"], ["blank", "Start empty"]], "video");
+    var type = select(TYPES, "video");
     var first = h("input", { type: "date" }), gap = select([[7, "Every week"], [14, "Every 2 weeks"], [3, "Every 3 days"], [1, "Every day"]], 7);
     var notes = h("textarea", { maxlength: 4000 }), gapField = field("Then publish", gap);
     function sync() { gapField.style.display = +count.value > 1 ? "" : "none"; } count.oninput = sync; sync();
@@ -328,7 +346,7 @@
   function videoDialog(p, v) {
     var name = h("input", { value: v ? v.title : "", required: true, maxlength: 140 }), due = h("input", { type: "date", value: v ? v.due : "" });
     var link = h("input", { type: "url", value: v ? v.link : "", placeholder: "https://" }), notes = h("textarea", { value: v ? v.notes : "", maxlength: 3000 });
-    var type = select([["video", "Full video"], ["short", "Short"], ["blank", "Start empty"]], "video");
+    var type = select(TYPES, "video");
     dialog(v ? "Edit video" : "Add a video", [field("Video title", name), h("div", { class: "two" }, field("Publish date", due), !v && field("Checklist", type)),
       v && field("Link", link, "Script, Drive folder or YouTube link"), field("Notes", notes)], v ? "Save" : "Add video", function () {
       if (!name.value.trim()) return "Give the video a title.";
